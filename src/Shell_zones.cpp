@@ -209,6 +209,9 @@ void Shell::build_pages() {  // zone: the pattern pages
     // first so Mage opens on it. The Cairn demo pages follow until they go.
     build_inventory_page();
 
+    // s004 -- milestone 3: the recipes, between the tools and the script.
+    build_grimoire_page();
+
     // The Document page (the document-lifecycle stone).
     build_document_page();
 
@@ -362,6 +365,30 @@ void Shell::sync_nav() {  // helper: the page showing -> the row + the tint
         }
         return;
     }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// s004 -- the Recipes page (the Grimoire's curated spells). Same shape as the
+// catalog: bytes from the gresource, parsed by the model.
+// ─────────────────────────────────────────────────────────────────────────────
+void Shell::build_grimoire_page() {  // zone: the Recipes page
+    std::string error;
+    try {
+        auto bytes = Gio::Resource::lookup_data_global("/io/github/scott8420/Mage/recipes.json");
+        gsize size = 0;
+        const auto* data = static_cast<const char*>(bytes->get_data(size));
+        if (auto g = model::parse_grimoire(std::string(data, size), error)) m_grimoire_data = std::move(*g);
+    } catch (const Glib::Error& e) {
+        error = e.what();
+    }
+    if (auto lg = log::get(log::Area::Inventory)) {
+        if (error.empty()) lg->info("recipes: {}", m_grimoire_data.recipes.size());
+        else lg->error("recipes: {}", error);
+    }
+    m_grimoire.on_install = [this](const std::string& tool, const std::string& pkg) { on_install_tool(tool, pkg); };
+    m_grimoire.on_open_script = [this](const std::string& text) { on_open_script(text); };
+    m_grimoire.set_grimoire(&m_grimoire_data);
+    m_stack.add(m_grimoire, "grimoire", "Recipes");
 }
 
 }  // namespace mage

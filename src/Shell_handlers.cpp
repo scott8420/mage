@@ -201,4 +201,23 @@ void Shell::on_install_tool(const std::string& tool, const std::string& package)
     });
 }
 
+// s004 -- "Open as script" on the Recipes page: the script becomes a new,
+// untitled Script document. Unsaved on purpose (it is not on disk yet), so
+// closing it asks "Save changes?". Like New, it is not an undo step.
+void Shell::on_open_script(const std::string& text) {  // handler
+    confirm_discard([this, text] {
+        m_doc = core::DocState{true, "", false};
+        auto buf = m_doc_view.get_buffer();
+        buf->begin_irreversible_action();
+        buf->set_text(text);
+        buf->end_irreversible_action();
+        buf->place_cursor(buf->begin());
+        buf->set_modified(true);
+        set_closed(false);
+        m_stack.set_visible_child("document");
+        m_doc_view.grab_focus();
+        if (auto lg = log::get(log::Area::Io)) lg->info("script from a recipe ({} bytes)", text.size());
+    });
+}
+
 }  // namespace mage

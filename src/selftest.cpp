@@ -24,6 +24,9 @@
 #include "model/Distro.hpp"
 #include "model/Inventory.hpp"
 #include "model/Script.hpp"
+#include "model/Recipe.hpp"
+#include <cstdio>
+#include <cstdlib>
 #include <optional>
 
 #include <algorithm>
@@ -772,6 +775,110 @@ int main() {
         const auto ex = m::explain(*own(p1, "|"), p1, nullptr);
         check("script: hover text names the owner and explains the pipe",
               ex.find("Plumbing") == 0 && ex.find("stdout") != std::string::npos);
+    }
+
+
+    // ── Recipes (s004, milestone 3) ──────────────────────────────────────────
+    {
+        std::cout << "\n-- recipes --\n";
+        namespace m = mage::model;
+        namespace fs = std::filesystem;
+        std::string err;
+        const auto slurp = [](const char* f) { std::ifstream in(f); std::stringstream ss; ss << in.rdbuf(); return ss.str(); };
+        const auto g = m::parse_grimoire(slurp(MAGE_RECIPES_FILE), err);
+        check("recipes: the shipped recipes.json parses and validates", g.has_value(), err);
+        const auto cat = m::parse_catalog(slurp(MAGE_CATALOG_FILE), err);
+        if (g && cat) {
+            check("recipes: at least 10", g->recipes.size() >= 10, std::to_string(g->recipes.size()));
+            bool tools_known = true;
+            std::string unknown;
+            for (const auto& r : g->recipes)
+                for (const auto& t : r.tools)
+                    if (!cat->tool(t)) { tools_known = false; unknown = r.id + ": " + t; }
+            check("recipes: every tool a recipe needs is in the catalog", tools_known, unknown);
+
+            // Every recipe assembles from awkward inputs and bash -n accepts it.
+            const auto base = fs::temp_directory_path() / "mage_selftest_recipes";
+            fs::remove_all(base);
+            fs::create_directories(base);
+            bool all_ok = true;
+            std::string bad;
+            for (const auto& r : g->recipes) {
+                auto v = m::defaults(r);
+                for (const auto& p : r.params) {
+                    if (p.kind == m::ParamKind::Number) continue;
+                    if (p.kind == m::ParamKind::Bool) { v[p.id] = "true"; continue; }
+                    v[p.id] = "it's \"odd\" $(touch PWNED) `x` & *.txt";
+                }
+                std::string e;
+                const auto script = m::assemble(r, v, e);
+                if (!script) { all_ok = false; bad = r.id + ": " + e; continue; }
+                const auto f = base / (r.id + ".sh");
+                std::ofstream(f) << *script;
+                if (std::system(("bash -n '" + f.string() + "' 2>/dev/null").c_str()) != 0) { all_ok = false; bad = r.id; }
+            }
+            check("recipes: every one assembles from hostile inputs, and bash -n accepts it", all_ok, bad);
+
+            // Run two for real, in a temp folder, with a hostile file name.
+            const auto run = [&](const std::string& id, m::Values v) {
+                std::string e;
+                const auto script = m::assemble(*g->find(id), v, e);
+                if (!script) return std::string("ASSEMBLE: ") + e;
+                std::ofstream(base / "run.sh") << *script;
+                const std::string cmd = "cd '" + base.string() + "' && bash run.sh 2>&1";
+                std::string out;
+                if (FILE* p = popen(cmd.c_str(), "r")) {
+                    char buf[256];
+                    while (fgets(buf, sizeof buf, p)) out += buf;
+                    pclose(p);
+                }
+                return out;
+            };
+            const std::string odd = "my 'odd' file $(touch PWNED).txt";
+            std::ofstream(base / odd) << "alpha one\nbeta it's $(x)\nALPHA two\n";
+            const auto kept = run("keep-lines", {{"file", odd}, {"pattern", "alpha"}, {"ignore_case", "true"}});
+            check("recipes: keep-lines runs on a hostile file name, nothing injected",
+                  kept == "alpha one\nALPHA two\n" && !fs::exists(base / "PWNED"), kept);
+            const auto kept2 = run("keep-lines", {{"file", odd}, {"pattern", "it's $(x)"}});
+            check("recipes: a pattern with quotes and $( ) is passed as text",
+                  kept2 == "beta it's $(x)\n" && !fs::exists(base / "PWNED"), kept2);
+            std::ofstream(base / "s.txt") << "a.b/c aXb/c\n";
+            const auto rep = run("replace-text", {{"file", "s.txt"}, {"find", "a.b/c"}, {"with", "x&y\\z"}});
+            check("recipes: replace-text takes find and with literally (. / & \\)",
+                  rep == "x&y\\z aXb/c\n", rep);
+            std::ofstream(base / "c.csv") << "a,1\nb,2\nc,39\n";
+            check("recipes: pull-column with a separator",
+                  run("pull-column", {{"file", "c.csv"}, {"column", "1"}, {"separator", ","}}) == "a\nb\nc\n");
+            check("recipes: sum-column",
+                  run("sum-column", {{"file", "c.csv"}, {"column", "2"}, {"separator", ","}}) == "42\n");
+            fs::remove_all(base);
+        }
+        // Quoting and validation, directly.
+        check("recipes: shell_quote leaves safe words, quotes the rest",
+              m::shell_quote("a/b-c.txt") == "a/b-c.txt" && m::shell_quote("a b") == "'a b'" &&
+              m::shell_quote("it's") == "'it'\\''s'" && m::shell_quote("") == "''");
+        const auto mini = m::parse_grimoire(R"({"version":1,"recipes":[{"id":"r","title":"T",
+            "params":[{"id":"f","kind":"file"},{"id":"n","kind":"number","default":"3"},{"id":"i","kind":"bool"}],
+            "template":"head {{i?-q}} -n {{n|int}} {{f}}"}]})", err);
+        check("recipes: a small grimoire parses", mini.has_value(), err);
+        if (mini) {
+            const auto& r = mini->recipes[0];
+            std::string e;
+            check("recipes: a missing input is refused, by name",
+                  !m::assemble(r, {}, e) && e.find("f") != std::string::npos);
+            check("recipes: a number that is not one is refused", !m::assemble(r, {{"f", "x"}, {"n", "3;rm"}}, e));
+            const auto out = m::assemble(r, {{"f", "-rf"}}, e);
+            check("recipes: a dropped flag leaves one space; a path starting with - gets ./",
+                  out && out->find("head -n 3 ./-rf\n") != std::string::npos, out ? *out : e);
+            const auto on = m::assemble(r, {{"f", "x"}, {"i", "true"}}, e);
+            check("recipes: a set bool adds its flag", on && on->find("head -q -n 3 x\n") != std::string::npos);
+        }
+        {
+            std::string e;
+            check("recipes: a template naming an unknown input is refused",
+                  !m::parse_grimoire(R"({"version":1,"recipes":[{"id":"r","title":"T","template":"x {{nope}}"}]})", e) &&
+                  e.find("nope") != std::string::npos);
+        }
     }
 
     std::cout << "-----------------------------------------------\n";

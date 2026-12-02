@@ -691,14 +691,17 @@ std::string explain(const Run& r, const std::string& script, const Inventory* in
             }
             break;
         case Owner::Flag:
-            if (!r.cmd.empty()) out += "\nFor " + r.cmd + ".";
+        {
+            std::string what;
             if (inv && !r.cmd.empty())
                 if (const auto* e = inv->find(r.cmd); e && e->tool)
                     for (const auto& f : e->tool->flags) {
                         const auto sp = f.flag.find(' ');
-                        if (f.flag.substr(0, sp) == text) { add(f.what); break; }
+                        if (f.flag.substr(0, sp) == text) { what = f.what; break; }
                     }
+            if (!r.cmd.empty()) add(what.empty() ? "For " + r.cmd + "." : r.cmd + ": " + what);
             break;
+        }
         case Owner::Argument:
             if (!r.cmd.empty()) out += "\nHanded to " + r.cmd + ".";
             break;
@@ -708,6 +711,41 @@ std::string explain(const Run& r, const std::string& script, const Inventory* in
             break;
         default:
             break;
+    }
+    return out;
+}
+
+std::vector<std::pair<std::string, std::string>>
+annotate(const std::string& script, const std::vector<Run>& runs, const Inventory* inv) {
+    std::vector<std::pair<std::string, std::string>> out;
+    std::set<std::string> seen;
+    for (const auto& r : runs) {
+        switch (r.owner) {
+            case Owner::External: case Owner::Builtin: case Owner::Keyword: case Owner::Flag:
+            case Owner::MiniLang: case Owner::Plumbing: break;
+            default: continue;
+        }
+        const std::string piece = script.substr(r.begin, r.end - r.begin);
+        const std::string key = std::to_string(static_cast<int>(r.owner)) + "|" + r.cmd + "|" + piece;
+        if (!seen.insert(key).second) continue;
+        // explain() is: owner name, owner line, then the specifics. The pane
+        // wants the specifics; the owner line when there are none.
+        const std::string all = explain(r, script, inv);
+        std::vector<std::string> lines;
+        std::size_t at = 0;
+        while (at <= all.size()) {
+            const auto nl = all.find('\n', at);
+            lines.push_back(all.substr(at, nl == std::string::npos ? std::string::npos : nl - at));
+            if (nl == std::string::npos) break;
+            at = nl + 1;
+        }
+        std::string what;
+        for (std::size_t i = 2; i < lines.size(); ++i) {
+            if (lines[i].rfind("Inventory:", 0) == 0) continue;   // the page shows states itself
+            what += (what.empty() ? "" : " ") + lines[i];
+        }
+        if (what.empty() && lines.size() > 1) what = lines[1];
+        out.emplace_back(piece, what);
     }
     return out;
 }

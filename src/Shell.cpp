@@ -35,6 +35,7 @@ Shell::Shell()
       m_right_panel("shell.drawers.right_panel", Gtk::Orientation::VERTICAL, 8),
       m_right_report("shell.drawers.right_report"),
       m_inventory_page("shell.inventory.page"),
+      m_grimoire("shell.grimoire.page", &m_inventory, look::enabled()),
       m_installer(std::make_unique<PackageKitInstaller>()) {
     set_name("shell.window");
 }

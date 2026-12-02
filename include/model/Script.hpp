@@ -1,6 +1,7 @@
 #pragma once
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -68,6 +69,12 @@ const Run* run_at(const std::vector<Run>& runs, std::size_t at);
 // inventory, an external app says whether it is installed and what it is
 // for, and a flag says what the catalog says it does.
 std::string explain(const Run& run, const std::string& script, const Inventory* inv);
+
+// The explain pane (s004): one line per piece worth explaining -- apps,
+// builtins, keywords, flags, mini-languages, plumbing -- in script order,
+// each piece once. (piece, what it does)
+std::vector<std::pair<std::string, std::string>>
+annotate(const std::string& script, const std::vector<Run>& runs, const Inventory* inv);
 
 // The script New starts with: short, and every owner appears in it.
 const std::string& sample_script();

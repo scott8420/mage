@@ -20,5 +20,7 @@
     <file alias="catalog.json">catalog/catalog.json</file>
     <!-- s002b: the look (Rouster's skin), loaded by look::install(). -->
     <file alias="look.css">look.css</file>
+    <!-- s004: the Grimoire's curated recipes (model/Recipe.hpp). -->
+    <file alias="recipes.json">recipes/recipes.json</file>
   </gresource>
 </gresources>

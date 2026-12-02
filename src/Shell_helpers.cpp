@@ -229,6 +229,7 @@ void Shell::refresh_right_drawer() {  // helper: the report drawer refreshes on 
 void Shell::rescan_inventory() {  // helper: $PATH + distro -> m_inventory -> the page
     m_inventory = model::build_inventory(m_catalog, model::HostProbe{});
     m_inventory_page.set_inventory(&m_inventory);
+    m_grimoire.refresh_needs();   // s004: a recipe's tools may have turned Installed
     if (auto lg = log::get(log::Area::Inventory)) {
         const auto c = m_inventory.counts();
         lg->info("scan on {}: {} ready, {} missing, {} unavailable, {} uncatalogued",

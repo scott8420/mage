@@ -49,6 +49,9 @@ add_library(mage_core STATIC
     # The SCRIPT VIEW (milestone 2, s003): bash tagged by who reads each piece.
     # LexParser is Mage's own tokenizer behind the ScriptParser seam.
     src/model/Script.cpp
+    # RECIPES (milestone 3, s004): the Grimoire's spells as data, and the safe
+    # assembly of their bash.
+    src/model/Recipe.cpp
 )
 target_include_directories(mage_core PUBLIC include)
 # Vendored nlohmann/json (header-only, MIT), PRIVATE -- an implementation detail
@@ -62,7 +65,8 @@ target_link_libraries(mage_selftest PRIVATE mage_core)
 # embeds -- so a bad edit to catalog.json fails here, not at startup.
 target_compile_definitions(mage_selftest PRIVATE
     MAGE_CATALOG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/catalog.json"
-    MAGE_LOOK_CSS="${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css")
+    MAGE_LOOK_CSS="${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css"
+    MAGE_RECIPES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/recipes/recipes.json")
 
 # ── App resources (gresource) -- the RESOURCE-PIPELINE paradigm ────────────────
 # glib-compile-resources embeds resources/mage.gresource.xml into a C source;
@@ -78,7 +82,8 @@ set(MAGE_RESOURCES_C   "${CMAKE_CURRENT_BINARY_DIR}/mage-resources.c")
 file(GLOB MAGE_RESOURCE_FILES
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/scalable/apps/*.svg"
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/*.json"
-     "${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css")
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css"
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/recipes/*.json")
 add_custom_command(
     OUTPUT  "${MAGE_RESOURCES_C}"
     COMMAND "${GLIB_COMPILE_RESOURCES}"
@@ -120,6 +125,8 @@ add_executable(mage
     src/Look.cpp
     # s003: the editor coloured by owner (renders model::Script).
     src/ScriptView.cpp
+    # s004: the Recipes page (renders model::Grimoire, assembles via the model).
+    src/GrimoirePage.cpp
     src/PackageKit.cpp
 )
 target_include_directories(mage PRIVATE include ${GTKMM_INCLUDE_DIRS})

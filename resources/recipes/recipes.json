@@ -1,0 +1,396 @@
+{
+  "version": 1,
+  "recipes": [
+    {
+      "id": "keep-lines",
+      "title": "Keep lines containing a word",
+      "intent": "Print only the lines of a file that contain some text. grep reads the pattern; bash only hands it over.",
+      "category": "text",
+      "tools": [
+        "grep"
+      ],
+      "params": [
+        {
+          "id": "file",
+          "kind": "file",
+          "label": "File to search",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "pattern",
+          "kind": "text",
+          "label": "Text to look for",
+          "default": "",
+          "help": "A regular expression: . means any character, ^ the start of a line.",
+          "optional": false
+        },
+        {
+          "id": "ignore_case",
+          "kind": "bool",
+          "label": "Ignore upper / lower case",
+          "default": "false",
+          "help": "",
+          "optional": true
+        },
+        {
+          "id": "invert",
+          "kind": "bool",
+          "label": "Drop those lines instead (keep the rest)",
+          "default": "false",
+          "help": "",
+          "optional": true
+        }
+      ],
+      "template": "grep {{ignore_case?-i}} {{invert?-v}} -- {{pattern}} {{file}}"
+    },
+    {
+      "id": "count-matches",
+      "title": "Count lines containing a word",
+      "intent": "How many lines of a file contain some text. Same as keeping them, with -c to count instead of print.",
+      "category": "text",
+      "tools": [
+        "grep"
+      ],
+      "params": [
+        {
+          "id": "file",
+          "kind": "file",
+          "label": "File to search",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "pattern",
+          "kind": "text",
+          "label": "Text to look for",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "ignore_case",
+          "kind": "bool",
+          "label": "Ignore upper / lower case",
+          "default": "false",
+          "help": "",
+          "optional": true
+        }
+      ],
+      "template": "grep -c {{ignore_case?-i}} -- {{pattern}} {{file}}"
+    },
+    {
+      "id": "replace-text",
+      "title": "Replace text in a file",
+      "intent": "Swap every occurrence of one piece of text for another. sed reads the s/old/new/g program; Mage escapes your text so it is taken literally.",
+      "category": "text",
+      "tools": [
+        "sed"
+      ],
+      "params": [
+        {
+          "id": "file",
+          "kind": "file",
+          "label": "File to change",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "find",
+          "kind": "text",
+          "label": "Replace this",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "with",
+          "kind": "text",
+          "label": "With this",
+          "default": "",
+          "help": "",
+          "optional": true
+        },
+        {
+          "id": "in_place",
+          "kind": "bool",
+          "label": "Change the file itself (otherwise print the result)",
+          "default": "false",
+          "help": "",
+          "optional": true
+        }
+      ],
+      "template": "sed {{in_place?-i}} 's/{{find|sedre}}/{{with|sedrep}}/g' {{file}}"
+    },
+    {
+      "id": "pull-column",
+      "title": "Pull out one column",
+      "intent": "Print one column of each line. awk splits every line into fields: $1 is the first, $2 the second.",
+      "category": "text",
+      "tools": [
+        "awk"
+      ],
+      "params": [
+        {
+          "id": "file",
+          "kind": "file",
+          "label": "File to read",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "column",
+          "kind": "number",
+          "label": "Which column",
+          "default": "2",
+          "help": "Counting from 1.",
+          "optional": false
+        },
+        {
+          "id": "separator",
+          "kind": "text",
+          "label": "Columns are separated by",
+          "default": "",
+          "help": "Leave empty for spaces and tabs; type , for CSV.",
+          "optional": true
+        }
+      ],
+      "template": "awk {{separator?-F $}} '{print ${{column|int}}}' {{file}}"
+    },
+    {
+      "id": "sum-column",
+      "title": "Add up a column of numbers",
+      "intent": "Total one column. awk keeps a running sum s for every line, then prints it at the END.",
+      "category": "text",
+      "tools": [
+        "awk"
+      ],
+      "params": [
+        {
+          "id": "file",
+          "kind": "file",
+          "label": "File to read",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "column",
+          "kind": "number",
+          "label": "Which column",
+          "default": "1",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "separator",
+          "kind": "text",
+          "label": "Columns are separated by",
+          "default": "",
+          "help": "Leave empty for spaces and tabs.",
+          "optional": true
+        }
+      ],
+      "template": "awk {{separator?-F $}} '{s += ${{column|int}}} END {print s}' {{file}}"
+    },
+    {
+      "id": "top-lines",
+      "title": "Most common lines",
+      "intent": "Count how often each line appears and show the top ones. sort puts equal lines together, uniq -c counts them, sort -rn puts the biggest first.",
+      "category": "text",
+      "tools": [
+        "sort",
+        "uniq",
+        "head"
+      ],
+      "params": [
+        {
+          "id": "file",
+          "kind": "file",
+          "label": "File to read",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "top",
+          "kind": "number",
+          "label": "How many to show",
+          "default": "10",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "sort {{file}} | uniq -c | sort -rn | head -n {{top|int}}"
+    },
+    {
+      "id": "find-by-name",
+      "title": "Find files by name",
+      "intent": "Search a folder and everything under it for files whose name matches a pattern. * means anything.",
+      "category": "files",
+      "tools": [
+        "find"
+      ],
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Where to look",
+          "default": ".",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "pattern",
+          "kind": "text",
+          "label": "Name pattern",
+          "default": "*.txt",
+          "help": "Quoted, so find sees the * and not bash.",
+          "optional": false
+        }
+      ],
+      "template": "find {{folder}} -type f -name {{pattern}}"
+    },
+    {
+      "id": "biggest-files",
+      "title": "Biggest files in a folder",
+      "intent": "List the largest files under a folder. du measures, sort -rh sorts human sizes biggest first, head keeps the top.",
+      "category": "files",
+      "tools": [
+        "find",
+        "du",
+        "sort",
+        "head"
+      ],
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Where to look",
+          "default": ".",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "top",
+          "kind": "number",
+          "label": "How many to show",
+          "default": "10",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "find {{folder}} -type f -exec du -h {} + | sort -rh | head -n {{top|int}}"
+    },
+    {
+      "id": "folder-sizes",
+      "title": "What is using the space",
+      "intent": "The size of everything directly inside a folder, biggest first.",
+      "category": "files",
+      "tools": [
+        "du",
+        "sort"
+      ],
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder",
+          "default": ".",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "du -sh {{folder}}/* | sort -rh"
+    },
+    {
+      "id": "archive-folder",
+      "title": "Pack a folder into a .tar.gz",
+      "intent": "Bundle a folder into one compressed file. tar: -c create, -z through gzip, -f this file.",
+      "category": "archives",
+      "tools": [
+        "tar",
+        "gzip"
+      ],
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder to pack",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "archive",
+          "kind": "save",
+          "label": "Save as",
+          "default": "backup.tar.gz",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "tar -czf {{archive}} {{folder}}"
+    },
+    {
+      "id": "video-to-mp3",
+      "title": "Pull the audio out of a video",
+      "intent": "Save a video's sound as an MP3. ffmpeg: -i the input, -vn no video, -q:a 2 good quality.",
+      "category": "media",
+      "tools": [
+        "ffmpeg"
+      ],
+      "params": [
+        {
+          "id": "video",
+          "kind": "file",
+          "label": "Video file",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "output",
+          "kind": "save",
+          "label": "Save as",
+          "default": "audio.mp3",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "ffmpeg -i {{video}} -vn -q:a 2 {{output}}"
+    },
+    {
+      "id": "shrink-images",
+      "title": "Shrink every JPEG in a folder",
+      "intent": "Make a smaller copy of each .jpg. The for loop sets f to each file in turn; ${f%.jpg} is the name without .jpg.",
+      "category": "media",
+      "tools": [
+        "magick"
+      ],
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder of images",
+          "default": ".",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "percent",
+          "kind": "number",
+          "label": "New size, in percent",
+          "default": "50",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "for f in {{folder}}/*.jpg; do\n    magick \"$f\" -resize {{percent|int}}% \"${f%.jpg}-small.jpg\"\ndone"
+    }
+  ]
+}

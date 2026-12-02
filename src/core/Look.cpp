@@ -56,6 +56,8 @@ std::vector<NavEntry> mage_nav() {
     return {
         {true,  "",          "",                       "TOOLS",     ""},
         {false, "inventory", "view-grid-symbolic",     "Inventory", "sky"},
+        {true,  "",          "",                       "GRIMOIRE",  ""},
+        {false, "grimoire",  "starred-symbolic",       "Recipes",   "amber"},
         {true,  "",          "",                       "SCRIPTS",   ""},
         {false, "document",  "document-edit-symbolic", "Script",    "violet"},
     };

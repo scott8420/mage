@@ -7,6 +7,8 @@
 #include "InventoryPage.hpp"   // s002: milestone 1, the catalog x this machine
 #include "PackageKit.hpp"
 #include "ScriptView.hpp"   // s003: the editor coloured by owner
+#include "GrimoirePage.hpp"  // s004: recipes + wizard
+#include "model/Recipe.hpp"
 #include "model/Catalog.hpp"
 #include "model/Inventory.hpp"
 
@@ -112,6 +114,7 @@ private:
     void on_close_drawers();                     // category: handler: scrim click / Esc
     // s002 -- milestone 1. Install goes to PackageKit; not a journal verb.
     void on_install_tool(const std::string& tool, const std::string& package);   // category: handler
+    void on_open_script(const std::string& text);   // category: handler: s004 -- a recipe's script -> a new, unsaved Script
     void on_nav(const std::string& id);          // category: handler: s002b -- a sidebar row -> its page + tint
     void sync_nav();                             // category: helper: the page showing -> the row selected + the window tint
 
@@ -133,6 +136,7 @@ private:
     bool focus_is_text() const;                   // category: helper: the keyboard is in a text box (its own Ctrl+Z)
     void build_inventory_page();                  // category: zone: s002 -- load the catalog, the Inventory page
     void rescan_inventory();                      // category: helper: $PATH + distro -> m_inventory -> the page
+    void build_grimoire_page();                   // category: zone: s004 -- load the recipes, the Recipes page
 
     // Titlebar: brand logo (start) + hamburger (end).
     widgets::Button     m_logo_button;   // frameless brand mark; opens About
@@ -196,6 +200,9 @@ private:
     model::Catalog       m_catalog;
     model::Inventory     m_inventory;
     InventoryPage        m_inventory_page;
+    // s004 -- milestone 3: the recipes (data) and the page that runs them.
+    model::Grimoire      m_grimoire_data;
+    GrimoirePage         m_grimoire;
     std::unique_ptr<Installer> m_installer;
     // s003 -- milestone 2. Colours m_doc_view by owner; after m_inventory,
     // which its hover reads.
