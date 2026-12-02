@@ -86,6 +86,8 @@ InventoryPage::InventoryPage(std::string_view name)
     });
     m_cat_column.append(m_cats);
     m_rescan.set_halign(Gtk::Align::START);
+    // look.css classes (s002b); with the look off they are no-ops.
+    m_rescan.add_css_class("ghost");
     m_rescan.set_tooltip_text("Look at $PATH again");
     m_rescan.signal_clicked().connect([this] { if (on_rescan) on_rescan(); });
     m_cat_column.append(m_rescan);
@@ -95,6 +97,10 @@ InventoryPage::InventoryPage(std::string_view name)
     // ── tools ──
     m_middle.set_margin(12);
     m_middle.set_hexpand(true);
+    auto hero = left_label("Your console apps");
+    hero->add_css_class("hero-title");
+    m_middle.append(*hero);
+    m_summary.add_css_class("hero-sub");
     m_summary.set_xalign(0.0f);
     m_summary.set_wrap(true);
     m_middle.append(m_summary);
@@ -127,6 +133,8 @@ InventoryPage::InventoryPage(std::string_view name)
 
     // ── detail ──
     m_detail.set_margin(16);
+    m_detail.set_valign(Gtk::Align::START);
+    m_detail.add_css_class("detail");
     for (auto* l : {&m_d_name, &m_d_state, &m_d_summary, &m_d_facts, &m_d_flags}) {
         l->set_xalign(0.0f);
         l->set_wrap(true);
@@ -136,6 +144,7 @@ InventoryPage::InventoryPage(std::string_view name)
     }
     m_d_name.add_css_class("title-2");
     m_install.add_css_class("suggested-action");
+    m_install.add_css_class("act");
     m_install.set_halign(Gtk::Align::START);
     m_install.signal_clicked().connect([this] {
         const auto* e = m_inv ? m_inv->find(m_sel) : nullptr;
@@ -143,6 +152,7 @@ InventoryPage::InventoryPage(std::string_view name)
     });
     m_detail.append(m_install);
     m_manual.set_halign(Gtk::Align::START);
+    m_manual.add_css_class("ghost");
     m_manual.signal_clicked().connect([this] {
         const auto* e = m_inv ? m_inv->find(m_sel) : nullptr;
         if (!e) return;

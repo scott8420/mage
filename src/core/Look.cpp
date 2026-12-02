@@ -52,14 +52,12 @@ bool is_tint(std::string_view t) {
 }
 
 std::vector<NavEntry> mage_nav() {
+    // s002b: Mage's own pages. The id is the stack child's name.
     return {
-        {true,  "",         "",                      "THE LOOK",    ""},
-        {false, "look",     "starred-symbolic",      "The look",    "magenta"},
-        {true,  "",         "",                      "PATTERNS",    ""},
-        {false, "recents",  "document-open-recent-symbolic", "Recent menu", "indigo"},
-        {false, "registry", "view-list-symbolic",    "Registry",    "slate"},
-        {false, "undo",     "edit-undo-symbolic",    "Undo",        "violet"},
-        {false, "tile",     "mail-send-symbolic",    "Tile",        "teal"},
+        {true,  "",          "",                       "TOOLS",     ""},
+        {false, "inventory", "view-grid-symbolic",     "Inventory", "sky"},
+        {true,  "",          "",                       "SCRIPTS",   ""},
+        {false, "document",  "document-edit-symbolic", "Document",  "violet"},
     };
 }
 

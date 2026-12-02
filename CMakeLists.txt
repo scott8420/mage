@@ -36,6 +36,9 @@ add_library(mage_core STATIC
     # which commands need a document, the demo's text read + write.
     # docs/document-lifecycle.md.
     src/core/Document.cpp
+    # The LOOK stone's GTK-free half (s002b wired it in): page states, the
+    # tints, the sidebar as data. docs/the-look.md.
+    src/core/Look.cpp
     # ── Mage's own model (s002+). GTK-free like core/, new code lands here. ──
     # The CATALOG + INVENTORY (milestone 1): the curated tool list parsed from
     # resources/catalog/catalog.json, crossed with $PATH and the distro through
@@ -55,7 +58,8 @@ target_link_libraries(mage_selftest PRIVATE mage_core)
 # The selftest validates the REAL catalog -- the same bytes the gresource
 # embeds -- so a bad edit to catalog.json fails here, not at startup.
 target_compile_definitions(mage_selftest PRIVATE
-    MAGE_CATALOG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/catalog.json")
+    MAGE_CATALOG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/catalog.json"
+    MAGE_LOOK_CSS="${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css")
 
 # ── App resources (gresource) -- the RESOURCE-PIPELINE paradigm ────────────────
 # glib-compile-resources embeds resources/mage.gresource.xml into a C source;
@@ -70,7 +74,8 @@ set(MAGE_GRESOURCE_XML "${CMAKE_CURRENT_SOURCE_DIR}/resources/mage.gresource.xml
 set(MAGE_RESOURCES_C   "${CMAKE_CURRENT_BINARY_DIR}/mage-resources.c")
 file(GLOB MAGE_RESOURCE_FILES
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/scalable/apps/*.svg"
-     "${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/*.json")
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/*.json"
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css")
 add_custom_command(
     OUTPUT  "${MAGE_RESOURCES_C}"
     COMMAND "${GLIB_COMPILE_RESOURCES}"
@@ -108,6 +113,8 @@ add_executable(mage
     # s002: the Inventory page (renders a model::Inventory) and the PackageKit
     # installer behind it.
     src/InventoryPage.cpp
+    # s002b: the look (Rouster's skin) -- the switch and loading look.css.
+    src/Look.cpp
     src/PackageKit.cpp
 )
 target_include_directories(mage PRIVATE include ${GTKMM_INCLUDE_DIRS})

@@ -7,6 +7,7 @@
 #include <gtkmm/editable.h>
 #include <gtkmm/textview.h>
 #include <glibmm/main.h>
+#include <glibmm/markup.h>
 #include <giomm/menuitem.h>
 #include <glibmm/miscutils.h>
 #include <glibmm/variant.h>
@@ -36,7 +37,6 @@ void Shell::note_recent(const std::string& path) {  // helper: push + persist + 
     core::recents_add(m_recents, path);
     core::save_recents(m_recents_file, m_recents);
     rebuild_recents_menu();
-    rebuild_recents_page();
 }
 
 void Shell::rebuild_recents_menu() {  // helper: repaint the submenu
@@ -60,26 +60,6 @@ void Shell::rebuild_recents_menu() {  // helper: repaint the submenu
     m_welcome.set_recents(m_recents, names);   // s002: the welcome page lists the same documents
 }
 
-void Shell::rebuild_recents_page() {  // helper: repaint the live list page
-    // Clear existing rows.
-    while (auto* row = m_recents_list.get_row_at_index(0))
-        m_recents_list.remove(*row);
-
-    if (m_recents.empty()) {
-        auto* empty = Gtk::make_managed<Gtk::Label>("(nothing remembered yet)");
-        empty->set_xalign(0.0f);
-        empty->set_margin(12);
-        m_recents_list.append(*empty);
-        return;
-    }
-    for (const auto& p : m_recents) {
-        auto* lbl = Gtk::make_managed<Gtk::Label>(p);
-        lbl->set_xalign(0.0f);
-        lbl->set_margin(8);
-        lbl->set_selectable(true);
-        m_recents_list.append(*lbl);
-    }
-}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // s002 -- the document-lifecycle stone's helpers.
@@ -185,62 +165,8 @@ void Shell::update_title() {  // helper
 // s046 -- the undo stone's helpers.
 // ─────────────────────────────────────────────────────────────────────────────
 
-// One repaint per idle, AFTER the writes that caused it. A verb can write
-// several records (a move writes two); repainting per write would rebuild the
-// list mid-verb, and a row rebuilt under a live click or a focused row is torn
-// down (jot s045: "open UI after the rebuild you caused").
-void Shell::queue_stones_repaint() {  // helper
-    if (m_repaint_queued) return;
-    m_repaint_queued = true;
-    Glib::signal_idle().connect_once([this]() {
-        m_repaint_queued = false;
-        repaint_stones();
-    });
-}
 
-// The list and the detail fields, from the model. Setting a field here is not a
-// user choice: m_painting keeps the field's own signal from writing it back.
-void Shell::repaint_stones() {  // helper
-    m_painting = true;
-    while (auto* c = m_stone_list.get_first_child()) m_stone_list.remove(*c);
-    Gtk::ListBoxRow* chosen = nullptr;
-    for (const auto& id : m_stones.ids()) {
-        const auto v = m_stones.get(id);
-        auto row = Gtk::make_managed<Gtk::ListBoxRow>();
-        row->set_name(id);   // the row carries its stone's id
-        auto label = Gtk::make_managed<Gtk::Label>(
-            v->name + "   ·   size " + std::to_string(v->size));
-        label->set_xalign(0.0f);
-        label->set_margin(6);
-        row->set_child(*label);
-        m_stone_list.append(*row);
-        if (id == m_sel) chosen = row;
-    }
-    if (chosen) m_stone_list.select_row(*chosen);
-    else        m_stone_list.unselect_all();
 
-    const auto v = m_sel.empty() ? std::nullopt : m_stones.get(m_sel);
-    m_stone_name.set_sensitive(v.has_value());
-    m_stone_size.set_sensitive(v.has_value());
-    // Never overwrite a field the user is typing in.
-    if (!m_stone_name.has_focus() || !v) m_stone_name.set_text(v ? v->name : std::string{});
-    if (!m_journal.in_gesture()) m_stone_size.set_value(v ? v->size : 1);
-    m_painting = false;
-
-    if (m_keys_to_list) {
-        m_keys_to_list = false;
-        if (chosen) chosen->grab_focus();
-        else        m_stone_list.grab_focus();
-    }
-}
-
-// Select a stone (and, with `keys`, give its row the keyboard) once the
-// repaint the last write queued has run.
-void Shell::select_stone(const std::string& id, bool keys) {  // helper
-    m_sel = id;
-    m_keys_to_list = m_keys_to_list || keys;
-    queue_stones_repaint();
-}
 
 // Undo / Redo say what they would do, and grey when there is nothing: the
 // actions (so buttons and menu items follow), the button tooltips, and the
@@ -249,8 +175,6 @@ void Shell::update_undo_ui() {  // helper
     if (m_act_undo) m_act_undo->set_enabled(m_journal.can_undo());
     if (m_act_redo) m_act_redo->set_enabled(m_journal.can_redo());
     const std::string u = m_journal.undo_label(), r = m_journal.redo_label();
-    m_undo_button.set_tooltip_text(u.empty() ? "Nothing to undo" : "Undo " + u + "  (Ctrl+Z)");
-    m_redo_button.set_tooltip_text(r.empty() ? "Nothing to redo" : "Redo " + r + "  (Ctrl+Shift+Z)");
     if (m_edit_menu) {
         m_edit_menu->remove_all();
         m_edit_menu->append(u.empty() ? "Undo" : "Undo " + u, "win.undo");
@@ -282,37 +206,17 @@ void Shell::apply_drawers() {  // helper: revealers + scrim from m_drawers
 }
 
 void Shell::refresh_right_drawer() {  // helper: the report drawer refreshes on open
-    const auto n = m_stones.ids().size();
+    // s002b: the report is the inventory's, read each time it opens.
+    const auto c = m_inventory.counts();
     m_right_report.set_markup(
-        "Read each time it opens, not kept live.\n\n"
-        "Stones on the Undo page: <b>" + std::to_string(n) + "</b>\n"
-        "Recent folders: <b>" + std::to_string(m_recents.size()) + "</b>\n\n"
-        "In a game this is the scorecard and the stats.");
+        "<b>" + Glib::Markup::escape_text(m_inventory.distro.name()) + "</b>\n\n"
+        "Installed: <b>" + std::to_string(c.ready) + "</b>\n"
+        "Not installed: <b>" + std::to_string(c.missing) + "</b>\n"
+        "Not offered here: <b>" + std::to_string(c.unavailable) + "</b>\n"
+        "Other programs on $PATH: <b>" + std::to_string(c.uncatalogued) + "</b>\n\n"
+        "Recent documents: <b>" + std::to_string(m_recents.size()) + "</b>");
 }
 
-// The quick-settings-tile stone: the one place arriving text is judged. Cleaned
-// and capped by core::tile (the C++ twin of the tile's lib.js), listed newest
-// first, the page shown, the window raised. `where` is core::tile::Where.
-void Shell::take_text(const std::string& raw, int where) {  // helper: clean, cap, list, show
-    const auto req = core::tile::request(raw, static_cast<core::tile::Where>(where));
-    m_stack.set_visible_child("tile");
-    if (!req.error.empty()) {
-        m_tile_said.set_text(req.error);
-        if (auto lg = log::get(log::Area::Shell)) lg->info("tile: refused -- {}", req.error);
-    } else if (!req.text.empty()) {
-        auto row = Gtk::make_managed<Gtk::Label>(req.text);
-        row->set_xalign(0.0f);
-        row->set_wrap(true);
-        row->set_selectable(true);
-        row->set_margin(6);
-        m_tile_list.prepend(*row);
-        m_tile_said.set_text("Arrived: " + std::to_string(core::tile::codepoints(req.text)) +
-                             " character(s).");
-        if (auto lg = log::get(log::Area::Shell))
-            lg->info("tile: took {} char(s)", core::tile::codepoints(req.text));
-    }
-    present();
-}
 
 
 

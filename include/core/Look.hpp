@@ -56,7 +56,7 @@ struct NavEntry {
     std::string tint;              // a name from tints() (items)
 };
 
-// Mage's own sidebar: the demo page in the look, then the pattern pages.
+// Mage's own sidebar (s002b): Inventory, Document.
 std::vector<NavEntry> mage_nav();
 
 // Problems, one line each; empty = clean.

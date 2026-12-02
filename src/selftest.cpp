@@ -13,6 +13,7 @@
 
 #include "core/Document.hpp"
 #include "core/Drawers.hpp"
+#include "core/Look.hpp"
 #include "core/Recents.hpp"
 #include "core/Shortcuts.hpp"
 #include "core/Stones.hpp"
@@ -667,6 +668,31 @@ int main() {
               !found.contains("plain") && !found.contains("adir"));
         check("scan: a symlink to an executable counts", found.contains("link"));
         fs::remove_all(base);
+    }
+
+
+    // ── The look (s002b: wired in) ────────────────────────────────────────────
+    {
+        std::cout << "\n-- look --\n";
+        namespace lk = mage::core::look;
+        const auto problems = lk::lint(lk::mage_nav());
+        check("look: Mage's sidebar lints clean", problems.empty(),
+              problems.empty() ? "" : problems.front());
+        std::ifstream in(MAGE_LOOK_CSS);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const std::string css = ss.str();
+        check("look: look.css is there", !css.empty());
+        auto have = lk::css_tints(css);
+        auto want = lk::tints();
+        std::sort(have.begin(), have.end());
+        std::sort(want.begin(), want.end());
+        check("look: every tint has a window rule in look.css, and none extra", have == want);
+        check("look: no double hyphen inside a look.css comment",
+              !lk::css_comment_has_double_hyphen(css));
+        lk::PageStates ps;
+        check("look: page states start -> running -> results -> start",
+              ps.begin() && !ps.begin() && ps.finish() && !ps.stop() && ps.reset());
     }
 
     std::cout << "-----------------------------------------------\n";

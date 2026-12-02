@@ -75,10 +75,6 @@ public:
 
     void build_ui();                             // category: glue
 
-    // The quick-settings-tile stone: text from outside arrives here, through
-    // App's two actions (app.receive-text / app.receive-clipboard).
-    void receive_text(const std::string& raw);   // category: handler: the tile / --send TEXT
-    void receive_clipboard();                    // category: handler: --send-clipboard / desktop action
 
 private:
     // ── zones ──────────────────────────────────────────────────────────────
@@ -86,6 +82,7 @@ private:
     void build_pages();                          // category: zone: the pattern pages
     Glib::RefPtr<Gio::Menu> build_menu();        // category: zone: hamburger model
     void build_drawers();                        // category: zone: overlay + two edge drawers, tabs, scrim
+    void build_nav();                            // category: zone: s002b -- the look's sidebar, from core::look::mage_nav()
 
     // ── bindings ───────────────────────────────────────────────────────────
     void bind_actions();                         // category: bindings: actions + recents group
@@ -108,23 +105,18 @@ private:
     // journal (core/Undo.hpp); nothing on it writes the model any other way.
     void on_undo();                              // category: handler: Ctrl+Z / menu / button
     void on_redo();                              // category: handler: Ctrl+Shift+Z, Ctrl+Y / menu / button
-    void on_stone_add();                         // category: handler: a new stone below the selection
-    void on_stone_delete();                      // category: handler: delete; the neighbour takes the selection
-    void on_stone_up();                          // category: handler: swap with the one above
-    void on_stone_down();                        // category: handler: swap with the one below
-    void on_stone_rename();                      // category: handler: the name field, on Enter / leaving it
     // The edge-drawer stone. core::Drawers decides; apply_drawers paints.
     void on_toggle_left_drawer();                // category: handler: tab / F9 / menu
     void on_toggle_right_drawer();               // category: handler: tab / Shift+F9 / menu
     void on_close_drawers();                     // category: handler: scrim click / Esc
-    void on_stone_size();                        // category: handler: the slider (keys merge; a drag is one step)
     // s002 -- milestone 1. Install goes to PackageKit; not a journal verb.
     void on_install_tool(const std::string& tool, const std::string& package);   // category: handler
+    void on_nav(const std::string& id);          // category: handler: s002b -- a sidebar row -> its page + tint
+    void sync_nav();                             // category: helper: the page showing -> the row selected + the window tint
 
     // ── helpers ────────────────────────────────────────────────────────────
     void note_recent(const std::string& path);   // category: helper: push onto the list + persist
     void rebuild_recents_menu();                  // category: helper: repaint the submenu
-    void rebuild_recents_page();                  // category: helper: repaint the live list page
     std::string recents_file() const;             // category: helper: the XDG path (UI-side resolution)
     void build_document_page();                   // category: zone: s002 -- welcome | editor
     void open_document(const std::string& path);  // category: helper: read it, show it, note it
@@ -134,12 +126,6 @@ private:
     void set_closed(bool closed);                 // category: helper: welcome page + greyed document commands
     void update_title();                          // category: helper: core::window_title
     void show_error(const std::string& heading, const std::string& detail);   // category: helper
-    void build_undo_page();                       // category: zone: the Undo page (s046)
-    void build_tile_page();                       // category: zone: the Tile page (what the tile sent)
-    void take_text(const std::string& raw, int where);   // category: helper: clean, cap, list, show
-    void queue_stones_repaint();                  // category: helper: one repaint per idle, after the writes
-    void repaint_stones();                        // category: helper: the list + the detail fields from the model
-    void select_stone(const std::string& id, bool keys);   // category: helper: select (+ keyboard) after a repaint
     void update_undo_ui();                        // category: helper: Undo / Redo say what they would do, grey when nothing
     void apply_drawers();                         // category: helper: revealers + scrim from m_drawers
     void refresh_right_drawer();                  // category: helper: the report drawer refreshes on open
@@ -153,13 +139,16 @@ private:
 
     // Body: sidebar | stack (each pattern is a stack page).
     widgets::Box          m_body;      // horizontal
-    widgets::StackSidebar m_sidebar;
+    widgets::StackSidebar m_sidebar;   // the plain shell (MAGE_LOOK=0)
+    // s002b -- the look's sidebar: a frosted pane, the brand, a list built
+    // from core::look::mage_nav(). Rows are parallel to m_nav (sections too).
+    widgets::Box          m_nav_pane;
+    widgets::ListBox      m_nav_list;
+    std::vector<std::string> m_nav_ids;   // "" for a section row
+    std::vector<std::string> m_nav_tints;
+    std::string           m_tint;         // the window's current .tint-<name>
+    bool                  m_nav_painting = false;
     widgets::Stack        m_stack;
-
-    // The recents "live page": a label + a scrolling list rebuilt on change.
-    widgets::Box            m_recents_page;   // vertical
-    widgets::ScrolledWindow m_recents_scroll;
-    widgets::ListBox        m_recents_list;
 
     // Recents state (core data; UI holds it + resolves the path -- the seam).
     std::vector<std::string>        m_recents;
@@ -182,16 +171,6 @@ private:
     core::Stones       m_stones;
     core::StoneJournal m_journal{m_stones};
     std::string        m_sel;                  // the selected stone's id ("" = none)
-    bool               m_painting = false;     // a repaint sets fields: not a user choice
-    bool               m_repaint_queued = false;
-    bool               m_keys_to_list = false; // after the repaint, give the list the keyboard
-    widgets::Box       m_undo_page;
-    widgets::ListBox   m_stone_list;
-    widgets::Entry     m_stone_name;
-    widgets::Scale     m_stone_size;
-    widgets::Button    m_undo_button;
-    widgets::Button    m_redo_button;
-    widgets::Label     m_undo_said;            // "Undid: Delete “Jade”"
     Glib::RefPtr<Gio::Menu>         m_edit_menu;   // Undo / Redo items, re-labelled live
     Glib::RefPtr<Gio::SimpleAction> m_act_undo, m_act_redo;
 
@@ -205,11 +184,6 @@ private:
     widgets::Revealer   m_left_drawer, m_right_drawer;
     widgets::Box        m_left_panel, m_right_panel;     // the drawer contents
     widgets::Label      m_right_report;                  // refreshed each time it opens
-
-    // The quick-settings-tile stone: the page that shows what arrived.
-    widgets::Box        m_tile_page;
-    widgets::Label      m_tile_said;    // the last arrival, or why it was refused
-    widgets::ListBox    m_tile_list;    // newest first
 
     // The About window: a hide-on-close singleton, built lazily on first open.
     std::unique_ptr<AboutWindow>    m_about;

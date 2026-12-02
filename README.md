@@ -20,9 +20,9 @@ them -- but learning them means years of immersion. Mage closes that gap:
   login.
 
 Status: **milestone 1** (s002): the Inventory page -- the catalog of console
-apps scanned against this machine, with Install through PackageKit. Cairn's
-demo pages are still in the sidebar; the rest of Mage arrives milestone by
-milestone (see `docs/` in the workspace).
+apps scanned against this machine, with Install through PackageKit, in
+Rouster's dark, colourful look (`MAGE_LOOK=0` for the plain GTK shell). The
+rest of Mage arrives milestone by milestone (see `docs/` in the workspace).
 
 ## Build & run
 

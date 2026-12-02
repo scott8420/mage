@@ -53,31 +53,20 @@ void Shell::bind_actions() {  // bindings: actions + recents group
         lg->info("loaded {} recent(s) from '{}'", m_recents.size(), m_recents_file);
 
     // ── s046: the undo stone ────────────────────────────────────────────────
-    // Undo / Redo are held so update_undo_ui can grey them; the stone verbs
-    // are plain actions the page's buttons name.
+    // Undo / Redo are held so update_undo_ui can grey them. (s002b: the
+    // Stones demo page and its verbs are gone; the journal waits for Mage's
+    // first write.)
     m_act_undo = add_action("undo", sigc::mem_fun(*this, &Shell::on_undo));
     m_act_redo = add_action("redo", sigc::mem_fun(*this, &Shell::on_redo));
-    add_action("stone-add",    sigc::mem_fun(*this, &Shell::on_stone_add));
-    add_action("stone-delete", sigc::mem_fun(*this, &Shell::on_stone_delete));
-    add_action("stone-up",     sigc::mem_fun(*this, &Shell::on_stone_up));
-    add_action("stone-down",   sigc::mem_fun(*this, &Shell::on_stone_down));
 
     // The model <-> journal <-> UI wiring. The store asks the journal whether
     // the door is open (the one-door guard); the journal reads the selection
     // and tells the UI when Undo / Redo change; the store's changes repaint.
     m_stones.set_door([this] { return m_journal.open(); });
-    m_stones.set_on_change([this] { queue_stones_repaint(); });
     m_journal.set_selection_source([this] {
         return m_sel.empty() ? std::vector<std::string>{} : std::vector<std::string>{m_sel};
     });
     m_journal.set_on_change([this] { update_undo_ui(); });
-    {
-        core::Stones::Loading load(m_stones);   // fixture data: not a user choice
-        for (const char* n : {"Ruby", "Jade", "Onyx", "Opal"}) {
-            const auto id = m_stones.fresh_id();
-            m_stones.put(id, core::Stone{n, 3, m_stones.pos_after({})});
-        }
-    }
 
     // ── Ctrl+Z from ANYWHERE but a text box ─────────────────────────────────
     // NOT an accelerator: a set_accels_for_action chord fires before the

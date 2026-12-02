@@ -18,5 +18,7 @@
        g_resources_lookup_data at startup; the selftest reads the same file. -->
   <gresource prefix="/io/github/scott8420/Mage">
     <file alias="catalog.json">catalog/catalog.json</file>
+    <!-- s002b: the look (Rouster's skin), loaded by look::install(). -->
+    <file alias="look.css">look.css</file>
   </gresource>
 </gresources>
