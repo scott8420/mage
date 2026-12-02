@@ -1,0 +1,21 @@
+/* Mage Tile -- the quick-settings tile's menu (jot's / Fowler's look). */
+
+.mage-tile-item {
+    padding: 4px 8px;
+}
+
+.mage-tile-entry {
+    min-width: 280px;
+    padding: 8px 12px;
+    border-radius: 12px;
+}
+
+.mage-tile-status {
+    padding: 2px 14px 6px 14px;
+    font-size: 0.9em;
+    color: rgba(255, 255, 255, 0.6);
+}
+
+.mage-tile-status.mage-tile-error {
+    color: #ff7b63;
+}

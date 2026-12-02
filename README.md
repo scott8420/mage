@@ -1,0 +1,40 @@
+# Mage
+
+A GUI bash script builder that teaches how Linux works while it builds.
+
+Linux is made of small console programs that do real work when you combine
+them -- but learning them means years of immersion. Mage closes that gap:
+
+- **An inventory of console apps**, categorized, scanned against what is
+  installed. Missing a tool (say `ffmpeg`)? Mage offers to install it.
+- **Describe a task in plain words.** Mage asks Claude for a plan, shows the
+  tools it needs, then walks you through the inputs and assembles the script.
+- **The Grimoire** -- Mage's book of spells: curated recipes, your saved
+  scripts, and every plan that worked.
+- **Scripts colored by owner** -- bash keywords, bash builtins, external apps,
+  their flags, the plumbing (`|`, `>`), variables, and the mini-languages
+  inside (regex, sed, awk) -- so you always see *who* reads each piece.
+- **Teach mode by default**, with a "just do it" switch for when you only want
+  the script.
+- **Triggers** -- run a script on a timer, a file change, a device plugged in,
+  login.
+
+Status: **seed** (s001). The app is Cairn's spine renamed; the Mage surfaces
+arrive milestone by milestone (see `docs/` in the workspace).
+
+## Build & run
+
+```
+./build.sh
+./build/mage_selftest     # the GTK-free model
+./build/mage
+./install.sh              # ~/.local, no sudo
+./uninstall.sh
+```
+
+Deps (Fedora): `gtkmm4.0-devel spdlog-devel cmake gcc-c++`.
+Deps (Ubuntu/Debian): `libgtkmm-4.0-dev libspdlog-dev cmake g++`.
+
+## License
+
+MIT -- see `LICENSE`.

@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Mage
+GenericName=gtkmm Seed
+Comment=The gtkmm-4 paradigms, done once, the house way
+Exec=@EXEC@
+Icon=io.github.scott8420.Mage
+Terminal=false
+Categories=Development;
+StartupNotify=true
+StartupWMClass=io.github.scott8420.Mage
+DBusActivatable=true
+Actions=send-clipboard;
+
+[Desktop Action send-clipboard]
+Name=Send clipboard
+Exec=@EXEC@ --send-clipboard
