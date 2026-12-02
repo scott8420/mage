@@ -19,9 +19,10 @@ them -- but learning them means years of immersion. Mage closes that gap:
 - **Triggers** -- run a script on a timer, a file change, a device plugged in,
   login.
 
-Status: **milestone 1** (s002): the Inventory page -- the catalog of console
-apps scanned against this machine, with Install through PackageKit, in
-Rouster's dark, colourful look (`MAGE_LOOK=0` for the plain GTK shell). The
+Status: **milestone 2** (s003): the Inventory page -- the catalog of console
+apps scanned against this machine, with Install through PackageKit -- and
+the Script page, where a script is coloured by who reads each piece, with
+hover explanations. In Rouster's dark, colourful look (`MAGE_LOOK=0` for the plain GTK shell). The
 rest of Mage arrives milestone by milestone (see `docs/` in the workspace).
 
 ## Build & run

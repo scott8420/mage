@@ -46,6 +46,9 @@ add_library(mage_core STATIC
     src/model/Catalog.cpp
     src/model/Distro.cpp
     src/model/Inventory.cpp
+    # The SCRIPT VIEW (milestone 2, s003): bash tagged by who reads each piece.
+    # LexParser is Mage's own tokenizer behind the ScriptParser seam.
+    src/model/Script.cpp
 )
 target_include_directories(mage_core PUBLIC include)
 # Vendored nlohmann/json (header-only, MIT), PRIVATE -- an implementation detail
@@ -115,6 +118,8 @@ add_executable(mage
     src/InventoryPage.cpp
     # s002b: the look (Rouster's skin) -- the switch and loading look.css.
     src/Look.cpp
+    # s003: the editor coloured by owner (renders model::Script).
+    src/ScriptView.cpp
     src/PackageKit.cpp
 )
 target_include_directories(mage PRIVATE include ${GTKMM_INCLUDE_DIRS})

@@ -6,6 +6,7 @@
 #include "WelcomePage.hpp"
 #include "InventoryPage.hpp"   // s002: milestone 1, the catalog x this machine
 #include "PackageKit.hpp"
+#include "ScriptView.hpp"   // s003: the editor coloured by owner
 #include "model/Catalog.hpp"
 #include "model/Inventory.hpp"
 
@@ -165,6 +166,7 @@ private:
     WelcomePage         m_welcome;
     widgets::ScrolledWindow m_doc_scroll;
     widgets::TextView   m_doc_view;
+    widgets::Box        m_editor_box;   // s003: the legend over the editor
 
     // s046 -- the undo stone. Declaration order matters: the store before the
     // journal that holds a reference to it.
@@ -195,6 +197,9 @@ private:
     model::Inventory     m_inventory;
     InventoryPage        m_inventory_page;
     std::unique_ptr<Installer> m_installer;
+    // s003 -- milestone 2. Colours m_doc_view by owner; after m_inventory,
+    // which its hover reads.
+    std::unique_ptr<ScriptView> m_script;
 };
 
 }  // namespace mage

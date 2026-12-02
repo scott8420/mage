@@ -190,10 +190,18 @@ void Shell::build_document_page() {  // zone: welcome | editor
     m_doc_scroll.set_vexpand(true);
     m_doc_scroll.set_hexpand(true);
 
+    // s003 -- milestone 2: the editor is a script view. ScriptView colours
+    // the buffer by owner after every edit, puts a legend above it and
+    // explains whatever the pointer rests on (docs/script-view.md).
+    m_doc_view.set_wrap_mode(Gtk::WrapMode::NONE);   // a script's lines are its structure
+    m_script = std::make_unique<ScriptView>("shell.doc.legend", m_doc_view, &m_inventory, look::enabled());
+    m_editor_box.append(m_script->legend());
+    m_editor_box.append(m_doc_scroll);
+
     m_doc_stack.set_transition_type(Gtk::StackTransitionType::CROSSFADE);
     m_doc_stack.add(m_welcome, "welcome");
-    m_doc_stack.add(m_doc_scroll, "editor");
-    m_stack.add(m_doc_stack, "document", "Document");
+    m_doc_stack.add(m_editor_box, "editor");
+    m_stack.add(m_doc_stack, "document", "Script");
 }
 
 void Shell::build_pages() {  // zone: the pattern pages

@@ -26,12 +26,13 @@ namespace mage {
 // document ends in open_document / save_to, which end the welcome page.
 // Opening, saving and closing are not undo steps (they are not edits).
 // ─────────────────────────────────────────────────────────────────────────────
-void Shell::on_new() {  // handler: an empty, untitled document
+void Shell::on_new() {  // handler: a new, untitled script (s003: it starts with the sample)
     confirm_discard([this] {
         m_doc = core::DocState{true, "", false};
         auto buf = m_doc_view.get_buffer();
         buf->begin_irreversible_action();   // a new document is not an undo step
-        buf->set_text("");
+        buf->set_text(model::sample_script());   // s003: something to hover and explore
+        buf->place_cursor(buf->begin());
         buf->end_irreversible_action();
         buf->set_modified(false);
         set_closed(false);
@@ -74,7 +75,8 @@ void Shell::on_close() {  // handler
         m_doc = core::DocState{};
         auto buf = m_doc_view.get_buffer();
         buf->begin_irreversible_action();
-        buf->set_text("");
+        buf->set_text(model::sample_script());   // s003: something to hover and explore
+        buf->place_cursor(buf->begin());
         buf->end_irreversible_action();
         buf->set_modified(false);
         set_closed(true);

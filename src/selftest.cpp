@@ -23,6 +23,8 @@
 #include "model/Catalog.hpp"
 #include "model/Distro.hpp"
 #include "model/Inventory.hpp"
+#include "model/Script.hpp"
+#include <optional>
 
 #include <algorithm>
 #include <filesystem>
@@ -693,6 +695,83 @@ int main() {
         lk::PageStates ps;
         check("look: page states start -> running -> results -> start",
               ps.begin() && !ps.begin() && ps.finish() && !ps.stop() && ps.reset());
+    }
+
+
+    // ── The script view (s003, milestone 2) ───────────────────────────────────
+    {
+        std::cout << "\n-- script --\n";
+        namespace m = mage::model;
+        using O = m::Owner;
+        const m::LexParser lp;
+        // The owner of the run that starts where `needle` first appears
+        // (after `skip` bytes), or Comment+1 sentinel when no run starts there.
+        const auto own = [&](const std::string& src, const std::string& needle, std::size_t skip = 0) {
+            const auto runs = lp.parse(src);
+            const auto at = src.find(needle, skip);
+            for (const auto& r : runs)
+                if (r.begin == at) return std::optional<m::Run>(r);
+            return std::optional<m::Run>();
+        };
+        const auto is = [&](const std::string& src, const std::string& needle, O o, std::size_t skip = 0) {
+            const auto r = own(src, needle, skip);
+            return r && r->owner == o;
+        };
+        const std::string p1 = "grep -i 'err[0-9]' log.txt | sort -r > out.txt 2>&1";
+        check("script: an external app, its flag, its regex, its argument",
+              is(p1, "grep", O::External) && is(p1, "-i", O::Flag) &&
+              is(p1, "'err", O::MiniLang) && own(p1, "'err")->lang == "regex" &&
+              is(p1, "log.txt", O::Argument) && own(p1, "log.txt")->cmd == "grep");
+        check("script: pipe, redirect and 2>&1 are plumbing; the next command is an app",
+              is(p1, "|", O::Plumbing) && is(p1, "sort", O::External) && is(p1, ">", O::Plumbing) &&
+              is(p1, "2>&1", O::Plumbing) && is(p1, "out.txt", O::Argument));
+        const std::string p2 = "if [[ -f $f ]]; then echo \"got $f\"; fi";
+        check("script: keywords, [[ ]] and a builtin",
+              is(p2, "if", O::Keyword) && is(p2, "[[", O::Keyword) && is(p2, "]]", O::Keyword) &&
+              is(p2, "then", O::Keyword) && is(p2, "echo", O::Builtin) && is(p2, "fi", O::Keyword));
+        check("script: variables, inside quotes too",
+              is(p2, "$f", O::Variable) && is(p2, "$f", O::Variable, p2.find("got")));
+        check("script: double-quoted text is a quote", is(p2, "\"got", O::Quote));
+        const std::string p3 = "sed -e 's/a/b/' x | awk -F: '{print $1}' /etc/passwd";
+        check("script: sed -e takes a sed program; awk's program after -F",
+              is(p3, "'s/a/b/'", O::MiniLang) && own(p3, "'s/a/b/'")->lang == "sed" &&
+              is(p3, "x", O::Argument) && is(p3, "'{print", O::MiniLang) &&
+              own(p3, "'{print")->lang == "awk" && is(p3, "/etc/passwd", O::Argument));
+        const std::string p4 = "n=$(wc -l < \"$f\")  # count\nshow() { echo hi; }\nshow";
+        check("script: an assignment, $( ) with a command inside, a comment",
+              is(p4, "n=", O::Variable) && is(p4, "$(", O::Plumbing) && is(p4, "wc", O::External) &&
+              is(p4, "<", O::Plumbing) && is(p4, "# count", O::Comment));
+        check("script: a function defined here, and called",
+              is(p4, "show", O::Function) && is(p4, "show", O::Function, p4.rfind("show")));
+        const std::string p5 = "for x in a b; do echo $x; done\ncase $1 in\n  -h|--help) usage ;;\nesac";
+        check("script: for VAR in LIST; case PATTERN)",
+              is(p5, "x", O::Variable) && is(p5, "in", O::Keyword) && is(p5, "a", O::Argument) &&
+              is(p5, "do", O::Keyword) && is(p5, "done", O::Keyword) &&
+              is(p5, "-h", O::Argument) && is(p5, "usage", O::External) && is(p5, "esac", O::Keyword));
+        const std::string p6 = "cat <<EOF\nhello $USER | not a pipe\nEOF\necho after";
+        check("script: a here-document's body is text, and code resumes after it",
+              is(p6, "hello", O::Quote) && is(p6, "echo", O::Builtin));
+        check("script: [[ =~ ]] takes a regex",
+              is("[[ $a =~ ^x+$ ]]", "^x", O::MiniLang));
+        // Nothing breaks on garbage: unterminated quotes, stray operators.
+        bool sane = true;
+        for (const std::string g : {"echo 'open", "echo \"$(", "| | ;; ))", "${", "$((", "`", "a\\", ""}) {
+            const auto runs = lp.parse(g);
+            std::size_t last = 0;
+            for (const auto& r : runs) { sane &= r.begin >= last && r.end > r.begin && r.end <= g.size(); last = r.end; }
+        }
+        check("script: broken input still gives ordered, in-bounds runs", sane);
+        const auto sample = lp.parse(m::sample_script());
+        bool every = true;
+        for (int o = 0; o < m::kOwnerCount; ++o) {
+            bool seen = false;
+            for (const auto& r : sample) seen |= static_cast<int>(r.owner) == o;
+            every &= seen;
+        }
+        check("script: the sample shows every owner", every);
+        const auto ex = m::explain(*own(p1, "|"), p1, nullptr);
+        check("script: hover text names the owner and explains the pipe",
+              ex.find("Plumbing") == 0 && ex.find("stdout") != std::string::npos);
     }
 
     std::cout << "-----------------------------------------------\n";
