@@ -39,7 +39,9 @@ Shell::Shell()
       m_right_report("shell.drawers.right_report"),
       m_tile_page("shell.tile.page", Gtk::Orientation::VERTICAL, 8),
       m_tile_said("shell.tile.said"),
-      m_tile_list("shell.tile.list") {
+      m_tile_list("shell.tile.list"),
+      m_inventory_page("shell.inventory.page"),
+      m_installer(std::make_unique<PackageKitInstaller>()) {
     set_name("shell.window");
 }
 

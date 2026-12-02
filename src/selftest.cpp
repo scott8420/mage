@@ -19,11 +19,16 @@
 #include "core/Undo.hpp"
 #include "core/TextMap.hpp"
 #include "core/TileText.hpp"
+#include "model/Catalog.hpp"
+#include "model/Distro.hpp"
+#include "model/Inventory.hpp"
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -519,6 +524,149 @@ int main() {
         }
         check("tile: the cap counts characters, not bytes",
               tile::codepoints("\xc3\xa9t\xc3\xa9") == 3);   // "été"
+    }
+
+
+    // ── Catalog + inventory (s002, milestone 1) ───────────────────────────────
+    {
+        std::cout << "\n-- catalog --\n";
+        namespace m = mage::model;
+        std::string err;
+
+        // The REAL catalog: the bytes the gresource embeds.
+        std::ifstream in(MAGE_CATALOG_FILE);
+        std::stringstream ss;
+        ss << in.rdbuf();
+        const auto real = m::parse_catalog(ss.str(), err);
+        check("catalog: the shipped catalog.json parses and validates", real.has_value(), err);
+        if (real) {
+            check("catalog: at least 40 tools", real->tools.size() >= 40,
+                  std::to_string(real->tools.size()));
+            bool every_cat_used = true;
+            for (const auto& c : real->categories) {
+                bool used = false;
+                for (const auto& t : real->tools) used |= t.category == c.id;
+                every_cat_used &= used;
+            }
+            check("catalog: every category has a tool", every_cat_used);
+            bool every_pkg = true;
+            for (const auto& t : real->tools)
+                for (const char* d : {"fedora", "ubuntu", "arch"}) {
+                    m::Distro dd{d, d == std::string("ubuntu") ? std::vector<std::string>{"debian"}
+                                                               : std::vector<std::string>{}, ""};
+                    every_pkg &= m::package_for(t, dd).has_value();
+                }
+            check("catalog: every tool names a package on Fedora, Ubuntu and Arch", every_pkg);
+        }
+
+        const auto bad = [&](const std::string& json, const std::string& want, const std::string& what) {
+            std::string e;
+            const auto c = m::parse_catalog(json, e);
+            check("catalog: rejects " + what, !c && e.find(want) != std::string::npos, e);
+        };
+        bad("{ not json", "not valid JSON", "broken JSON");
+        bad(R"({"version":2,"categories":[],"tools":[]})", "version 2", "an unknown version");
+        bad(R"({"version":1,"categories":[{"id":"t"}],"tools":[
+              {"name":"a","category":"t","summary":"s"},{"name":"a","category":"t","summary":"s"}]})",
+            "listed twice", "a duplicate tool");
+        bad(R"({"version":1,"categories":[{"id":"t"}],"tools":[{"name":"a","category":"x","summary":"s"}]})",
+            "unknown category", "an unknown category");
+        bad(R"({"version":1,"categories":[{"id":"t"}],"tools":[{"name":"a","category":"t"}]})",
+            "no summary", "a tool with no summary");
+
+        std::cout << "\n-- distro --\n";
+        const auto fed = m::parse_os_release(
+            "NAME=\"Fedora Linux\"\nID=fedora\n# a comment\n\nPRETTY_NAME=\"Fedora Linux 41 (Workstation Edition)\"\n");
+        check("distro: Fedora's id and pretty name",
+              fed.id == "fedora" && fed.id_like.empty() && fed.pretty == "Fedora Linux 41 (Workstation Edition)");
+        const auto rocky = m::parse_os_release("ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n");
+        check("distro: ID_LIKE splits into a list, tried after ID",
+              rocky.keys() == std::vector<std::string>{"rocky", "rhel", "centos", "fedora"});
+        check("distro: single quotes and no os-release at all",
+              m::parse_os_release("ID='arch'").id == "arch" && m::parse_os_release("").name() == "this system");
+
+        std::cout << "\n-- inventory --\n";
+        // A fixture catalog with one tool for each way a lookup can go.
+        const auto fix = m::parse_catalog(R"({"version":1,
+            "categories":[{"id":"t","label":"Text"},{"id":"f","label":"Files"}],
+            "tools":[
+              {"name":"grep","category":"t","summary":"s"},
+              {"name":"bat","category":"t","summary":"s","commands":["bat","batcat"]},
+              {"name":"fd","category":"f","summary":"s","commands":["fd","fdfind"],
+               "packages":{"fedora":"fd-find","debian":"fd-find"}},
+              {"name":"odd","category":"f","summary":"s","packages":{"debian":null}},
+              {"name":"nopkg","category":"f","summary":"s","package":""}
+            ]})", err);
+        check("inventory: the fixture catalog parses", fix.has_value(), err);
+        if (fix) {
+            const m::Distro ubuntu{"ubuntu", {"debian"}, "Ubuntu 24.04"};
+            const m::Distro fedora{"fedora", {}, ""};
+            const std::map<std::string, std::string> exes{
+                {"grep", "/usr/bin/grep"}, {"batcat", "/usr/bin/batcat"}, {"zzz", "/usr/local/bin/zzz"},
+                {"aaa", "/usr/bin/aaa"}};
+            const auto inv = m::build_inventory(*fix, exes, ubuntu);
+            const auto st = [&](const char* n) {
+                const auto* e = inv.find(n);
+                return e ? e->state : m::State::Uncatalogued;
+            };
+            check("inventory: installed + catalogued is Ready", st("grep") == m::State::Ready);
+            const auto* bat = inv.find("bat");
+            check("inventory: a tool found under its other command name is Ready (batcat)",
+                  bat && bat->state == m::State::Ready && bat->command == "batcat" &&
+                  bat->path == "/usr/bin/batcat");
+            const auto* fd = inv.find("fd");
+            check("inventory: catalogued, not installed is Missing, with the distro's package",
+                  fd && fd->state == m::State::Missing && fd->package == "fd-find");
+            check("inventory: ID_LIKE finds the package (ubuntu -> debian)",
+                  fd && fd->package == "fd-find");
+            check("inventory: null for this distro is Unavailable", st("odd") == m::State::Unavailable);
+            check("inventory: no package anywhere is Unavailable", st("nopkg") == m::State::Unavailable);
+            check("inventory: a catalogued tool's other command is not Uncatalogued",
+                  inv.find("batcat") == nullptr);
+            check("inventory: on $PATH, not catalogued is Uncatalogued", st("zzz") == m::State::Uncatalogued &&
+                  inv.find("zzz") && inv.find("zzz")->category.empty());
+            check("inventory: catalog order, then uncatalogued A-Z",
+                  inv.entries.size() == 7 && inv.entries[0].name == "grep" &&
+                  inv.entries[5].name == "aaa" && inv.entries[6].name == "zzz");
+            const auto c = inv.counts();
+            check("inventory: counts", c.ready == 2 && c.missing == 1 && c.unavailable == 2 &&
+                  c.uncatalogued == 2 && c.catalogued() == 5);
+            check("inventory: counts per category",
+                  inv.counts("t").ready == 2 && inv.counts("f").missing == 1);
+            const auto onfed = m::build_inventory(*fix, exes, fedora);
+            check("inventory: same catalog, other distro: odd falls back to its default package",
+                  onfed.find("odd")->state == m::State::Missing && onfed.find("odd")->package == "odd");
+            auto more = exes;
+            more["odd"] = "/opt/odd/bin/odd";
+            check("inventory: installed beats not-offered (built from source)",
+                  m::build_inventory(*fix, more, ubuntu).find("odd")->state == m::State::Ready);
+        }
+
+        // scan_path: the real probe's half that touches disk, on a temp tree.
+        namespace fs = std::filesystem;
+        const auto base = fs::temp_directory_path() / "mage_selftest_path";
+        fs::remove_all(base);
+        fs::create_directories(base / "a");
+        fs::create_directories(base / "b");
+        fs::create_directories(base / "a" / "adir");
+        const auto touch = [](const fs::path& p, bool exec) {
+            std::ofstream(p) << "#!/bin/sh\n";
+            fs::permissions(p, exec ? fs::perms::owner_all : fs::perms::owner_read | fs::perms::owner_write);
+        };
+        touch(base / "a" / "tool", true);
+        touch(base / "a" / "plain", false);
+        touch(base / "b" / "tool", true);
+        touch(base / "b" / "other", true);
+        fs::create_symlink(base / "b" / "other", base / "a" / "link");
+        const auto found = m::scan_path((base / "a").string() + ":" + (base / "nope").string() + ":" +
+                                        (base / "b").string());
+        check("scan: executables found, PATH order wins",
+              found.contains("tool") && found.at("tool") == (base / "a" / "tool").string() &&
+              found.contains("other"));
+        check("scan: not executable, folders and missing PATH dirs are skipped",
+              !found.contains("plain") && !found.contains("adir"));
+        check("scan: a symlink to an executable counts", found.contains("link"));
+        fs::remove_all(base);
     }
 
     std::cout << "-----------------------------------------------\n";

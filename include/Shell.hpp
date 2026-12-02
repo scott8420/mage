@@ -4,6 +4,10 @@
 #include "core/Drawers.hpp"  // the edge-drawer stone: which one is open
 #include "core/Document.hpp" // s002: the document-lifecycle stone
 #include "WelcomePage.hpp"
+#include "InventoryPage.hpp"   // s002: milestone 1, the catalog x this machine
+#include "PackageKit.hpp"
+#include "model/Catalog.hpp"
+#include "model/Inventory.hpp"
 
 #include <gtkmm/applicationwindow.h>
 #include <giomm/menu.h>
@@ -52,6 +56,10 @@
 //                                          + Shell_helpers.cpp (confirm_discard / set_closed)
 //   "Where is the welcome page built?" -> Shell_zones.cpp    (build_document_page)
 //                                          + WelcomePage.cpp
+//   "Where is the Inventory page built?" -> Shell_zones.cpp  (build_inventory_page)
+//                                          + InventoryPage.cpp (the renderer)
+//   "What does Rescan / Install do?"   -> Shell_helpers.cpp  (rescan_inventory)
+//                                          + Shell_handlers.cpp (on_install_tool)
 //   "Where does Ctrl+Z go?"             -> Shell_bindings.cpp (the window's undo keys)
 //                                          + Shell_handlers.cpp (on_undo / on_redo)
 // ─────────────────────────────────────────────────────────────────────────────
@@ -110,6 +118,8 @@ private:
     void on_toggle_right_drawer();               // category: handler: tab / Shift+F9 / menu
     void on_close_drawers();                     // category: handler: scrim click / Esc
     void on_stone_size();                        // category: handler: the slider (keys merge; a drag is one step)
+    // s002 -- milestone 1. Install goes to PackageKit; not a journal verb.
+    void on_install_tool(const std::string& tool, const std::string& package);   // category: handler
 
     // ── helpers ────────────────────────────────────────────────────────────
     void note_recent(const std::string& path);   // category: helper: push onto the list + persist
@@ -134,6 +144,8 @@ private:
     void apply_drawers();                         // category: helper: revealers + scrim from m_drawers
     void refresh_right_drawer();                  // category: helper: the report drawer refreshes on open
     bool focus_is_text() const;                   // category: helper: the keyboard is in a text box (its own Ctrl+Z)
+    void build_inventory_page();                  // category: zone: s002 -- load the catalog, the Inventory page
+    void rescan_inventory();                      // category: helper: $PATH + distro -> m_inventory -> the page
 
     // Titlebar: brand logo (start) + hamburger (end).
     widgets::Button     m_logo_button;   // frameless brand mark; opens About
@@ -202,6 +214,13 @@ private:
     // The About window: a hide-on-close singleton, built lazily on first open.
     std::unique_ptr<AboutWindow>    m_about;
     std::unique_ptr<ShortcutsDialog> m_shortcuts;   // shortcut registry's GTK consumer (same lifetime stone)
+
+    // s002 -- milestone 1. The catalog before the inventory that points into
+    // it; the page renders m_inventory by pointer.
+    model::Catalog       m_catalog;
+    model::Inventory     m_inventory;
+    InventoryPage        m_inventory_page;
+    std::unique_ptr<Installer> m_installer;
 };
 
 }  // namespace mage

@@ -36,6 +36,13 @@ add_library(mage_core STATIC
     # which commands need a document, the demo's text read + write.
     # docs/document-lifecycle.md.
     src/core/Document.cpp
+    # ── Mage's own model (s002+). GTK-free like core/, new code lands here. ──
+    # The CATALOG + INVENTORY (milestone 1): the curated tool list parsed from
+    # resources/catalog/catalog.json, crossed with $PATH and the distro through
+    # the Probe seam. docs/catalog-and-inventory.md.
+    src/model/Catalog.cpp
+    src/model/Distro.cpp
+    src/model/Inventory.cpp
 )
 target_include_directories(mage_core PUBLIC include)
 # Vendored nlohmann/json (header-only, MIT), PRIVATE -- an implementation detail
@@ -45,6 +52,10 @@ target_include_directories(mage_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_p
 # ── Headless selftest -- exercises the core with no display ────────────────────
 add_executable(mage_selftest src/selftest.cpp)
 target_link_libraries(mage_selftest PRIVATE mage_core)
+# The selftest validates the REAL catalog -- the same bytes the gresource
+# embeds -- so a bad edit to catalog.json fails here, not at startup.
+target_compile_definitions(mage_selftest PRIVATE
+    MAGE_CATALOG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/catalog.json")
 
 # ── App resources (gresource) -- the RESOURCE-PIPELINE paradigm ────────────────
 # glib-compile-resources embeds resources/mage.gresource.xml into a C source;
@@ -58,7 +69,8 @@ find_program(GLIB_COMPILE_RESOURCES glib-compile-resources REQUIRED)
 set(MAGE_GRESOURCE_XML "${CMAKE_CURRENT_SOURCE_DIR}/resources/mage.gresource.xml")
 set(MAGE_RESOURCES_C   "${CMAKE_CURRENT_BINARY_DIR}/mage-resources.c")
 file(GLOB MAGE_RESOURCE_FILES
-     "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/scalable/apps/*.svg")
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/scalable/apps/*.svg"
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/*.json")
 add_custom_command(
     OUTPUT  "${MAGE_RESOURCES_C}"
     COMMAND "${GLIB_COMPILE_RESOURCES}"
@@ -93,6 +105,10 @@ add_executable(mage
     src/ShortcutsDialog.cpp
     src/Registry.cpp
     src/Log.cpp
+    # s002: the Inventory page (renders a model::Inventory) and the PackageKit
+    # installer behind it.
+    src/InventoryPage.cpp
+    src/PackageKit.cpp
 )
 target_include_directories(mage PRIVATE include ${GTKMM_INCLUDE_DIRS})
 target_link_libraries(mage     PRIVATE ${GTKMM_LIBRARIES} mage_core spdlog::spdlog)

@@ -1,5 +1,6 @@
 #include "Shell.hpp"
 #include "Log.hpp"
+#include <giomm/resource.h>
 
 #include <gtkmm/headerbar.h>
 #include <gtkmm/label.h>
@@ -15,7 +16,7 @@ namespace mage {
 
 void Shell::build_shell() {  // zone: window + sidebar + stack
     set_title("Mage");   // s002: update_title() owns it from here (core::window_title)
-    set_default_size(760, 520);
+    set_default_size(1180, 720);   // s002: the Inventory page is three columns
 
     auto header = Gtk::make_managed<Gtk::HeaderBar>();
 
@@ -183,7 +184,11 @@ void Shell::build_document_page() {  // zone: welcome | editor
 }
 
 void Shell::build_pages() {  // zone: the pattern pages
-    // Page 0 (s002) -- the Document: first, so Mage opens on it.
+    // Page 0 (s002, milestone 1) -- the Inventory: Mage's first own surface,
+    // first so Mage opens on it. The Cairn demo pages follow until they go.
+    build_inventory_page();
+
+    // The Document page (the document-lifecycle stone).
     build_document_page();
 
     // Page 1 -- Recents: a live list + explanation. The menu's Open-recent
@@ -406,6 +411,41 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     app->append("Quit", "win.quit");
     menu->append_section(app);
     return menu;
+}
+
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+// The Inventory page (s002, milestone 1). The catalog comes out of the
+// gresource as bytes and is parsed by the model (the seam: the model never
+// touches Gio). A catalog that fails to parse is a build mistake -- the
+// selftest validates the same file -- but it still says so on the page
+// rather than opening on an empty list.
+// ─────────────────────────────────────────────────────────────────────────────
+void Shell::build_inventory_page() {  // zone: the Inventory page
+    std::string error;
+    try {
+        auto bytes = Gio::Resource::lookup_data_global("/io/github/scott8420/Mage/catalog.json");
+        gsize size = 0;
+        const auto* data = static_cast<const char*>(bytes->get_data(size));
+        if (auto cat = model::parse_catalog(std::string(data, size), error)) m_catalog = std::move(*cat);
+    } catch (const Glib::Error& e) {
+        error = e.what();
+    }
+    if (auto lg = log::get(log::Area::Inventory)) {
+        if (error.empty()) lg->info("catalog: {} tools in {} categories", m_catalog.tools.size(),
+                                    m_catalog.categories.size());
+        else lg->error("catalog: {}", error);
+    }
+
+    m_inventory_page.on_rescan  = [this] { rescan_inventory(); };
+    m_inventory_page.on_install = [this](const std::string& tool, const std::string& pkg) {
+        on_install_tool(tool, pkg);
+    };
+    m_stack.add(m_inventory_page, "inventory", "Inventory");
+    rescan_inventory();   // at startup (REQUIREMENTS: startup, after an install, on demand)
+    if (!error.empty()) m_inventory_page.set_status("The catalog did not load: " + error, false);
 }
 
 }  // namespace mage

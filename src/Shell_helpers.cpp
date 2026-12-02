@@ -314,4 +314,22 @@ void Shell::take_text(const std::string& raw, int where) {  // helper: clean, ca
     present();
 }
 
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+
+// s002 -- the inventory scan. HostProbe reads $PATH and /etc/os-release; the
+// model does the rest; the page repaints. Cheap enough (one readdir per PATH
+// entry) to run on the main loop at startup and after each install.
+// ─────────────────────────────────────────────────────────────────────────────
+void Shell::rescan_inventory() {  // helper: $PATH + distro -> m_inventory -> the page
+    m_inventory = model::build_inventory(m_catalog, model::HostProbe{});
+    m_inventory_page.set_inventory(&m_inventory);
+    if (auto lg = log::get(log::Area::Inventory)) {
+        const auto c = m_inventory.counts();
+        lg->info("scan on {}: {} ready, {} missing, {} unavailable, {} uncatalogued",
+                 m_inventory.distro.name(), c.ready, c.missing, c.unavailable, c.uncatalogued);
+    }
+}
+
 }  // namespace mage

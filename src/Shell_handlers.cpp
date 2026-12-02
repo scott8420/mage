@@ -253,4 +253,22 @@ void Shell::receive_clipboard() {  // handler: --send-clipboard / desktop action
     Glib::signal_timeout().connect_once(read, 1500);
 }
 
+// s002 -- Install, from the Inventory page. PackageKit does the work (polkit
+// asks for the password); the page shows it running, then the result, and the
+// inventory rescans so the tool turns Installed if it worked.
+void Shell::on_install_tool(const std::string& tool, const std::string& package) {  // handler
+    if (!m_installer || m_installer->busy()) return;
+    if (auto lg = log::get(log::Area::Inventory)) lg->info("install {} (package {})", tool, package);
+    m_inventory_page.set_status("Installing " + package + " for " + tool +
+                                "... Your system may ask for your password.", true);
+    m_installer->install(package, [this, tool](bool ok, const std::string& said) {
+        rescan_inventory();
+        const auto* e = m_inventory.find(tool);
+        std::string text = said;
+        if (ok && e && e->state != model::State::Ready)
+            text += " But " + tool + " is still not on $PATH -- the package may put it somewhere else.";
+        m_inventory_page.set_status(text, false);
+    });
+}
+
 }  // namespace mage

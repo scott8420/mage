@@ -1,0 +1,1162 @@
+{
+  "version": 1,
+  "categories": [
+    {
+      "id": "text",
+      "label": "Text",
+      "blurb": "Read, search, cut up and reshape lines of text."
+    },
+    {
+      "id": "files",
+      "label": "Files",
+      "blurb": "List, find, copy, move and inspect files and folders."
+    },
+    {
+      "id": "archives",
+      "label": "Archives",
+      "blurb": "Pack files together and squeeze them smaller."
+    },
+    {
+      "id": "network",
+      "label": "Network",
+      "blurb": "Fetch from the web, test connections, talk to other machines."
+    },
+    {
+      "id": "processes",
+      "label": "Processes",
+      "blurb": "See what is running and control it."
+    },
+    {
+      "id": "media",
+      "label": "Media",
+      "blurb": "Convert and inspect audio, video, images and PDFs."
+    }
+  ],
+  "tools": [
+    {
+      "name": "grep",
+      "category": "text",
+      "summary": "Keep the lines that match a pattern.",
+      "package": "grep",
+      "flags": [
+        {
+          "flag": "-i",
+          "what": "ignore upper / lower case"
+        },
+        {
+          "flag": "-v",
+          "what": "keep the lines that do NOT match"
+        },
+        {
+          "flag": "-r",
+          "what": "search every file under a folder"
+        },
+        {
+          "flag": "-E",
+          "what": "extended regex: + ? | () without backslashes"
+        },
+        {
+          "flag": "-c",
+          "what": "count matching lines instead of printing them"
+        }
+      ]
+    },
+    {
+      "name": "sed",
+      "category": "text",
+      "summary": "Edit a stream of text: replace, delete or insert lines.",
+      "package": "sed",
+      "flags": [
+        {
+          "flag": "s/X/Y/g",
+          "what": "replace every X with Y"
+        },
+        {
+          "flag": "-i",
+          "what": "edit the file in place"
+        },
+        {
+          "flag": "-n",
+          "what": "print only what you ask for (with p)"
+        },
+        {
+          "flag": "-E",
+          "what": "extended regex"
+        }
+      ]
+    },
+    {
+      "name": "awk",
+      "category": "text",
+      "summary": "A small language for columns: pick, sum and reformat fields.",
+      "commands": [
+        "awk",
+        "gawk",
+        "mawk"
+      ],
+      "package": "gawk",
+      "flags": [
+        {
+          "flag": "'{print $2}'",
+          "what": "print the second column"
+        },
+        {
+          "flag": "-F ,",
+          "what": "split columns on commas instead of spaces"
+        },
+        {
+          "flag": "'{s+=$1} END {print s}'",
+          "what": "sum the first column"
+        }
+      ]
+    },
+    {
+      "name": "cut",
+      "category": "text",
+      "summary": "Pull out columns or character ranges from each line.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-d ,",
+          "what": "the column separator (here a comma)"
+        },
+        {
+          "flag": "-f 2",
+          "what": "which column(s) to keep"
+        },
+        {
+          "flag": "-c 1-10",
+          "what": "keep characters 1 to 10"
+        }
+      ]
+    },
+    {
+      "name": "sort",
+      "category": "text",
+      "summary": "Sort lines.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-n",
+          "what": "sort as numbers, not text"
+        },
+        {
+          "flag": "-r",
+          "what": "reverse the order"
+        },
+        {
+          "flag": "-k 2",
+          "what": "sort by the second column"
+        },
+        {
+          "flag": "-u",
+          "what": "drop duplicate lines"
+        }
+      ]
+    },
+    {
+      "name": "uniq",
+      "category": "text",
+      "summary": "Collapse repeated neighbouring lines (sort first).",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-c",
+          "what": "prefix each line with how many times it appeared"
+        },
+        {
+          "flag": "-d",
+          "what": "only show lines that repeat"
+        }
+      ]
+    },
+    {
+      "name": "tr",
+      "category": "text",
+      "summary": "Translate or delete single characters.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "'a-z' 'A-Z'",
+          "what": "make everything upper case"
+        },
+        {
+          "flag": "-d",
+          "what": "delete the characters given"
+        },
+        {
+          "flag": "-s",
+          "what": "squeeze runs of a character into one"
+        }
+      ]
+    },
+    {
+      "name": "wc",
+      "category": "text",
+      "summary": "Count lines, words and bytes.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-l",
+          "what": "lines only"
+        },
+        {
+          "flag": "-w",
+          "what": "words only"
+        },
+        {
+          "flag": "-c",
+          "what": "bytes only"
+        }
+      ]
+    },
+    {
+      "name": "head",
+      "category": "text",
+      "summary": "Show the first lines of a file.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-n 20",
+          "what": "the first 20 lines"
+        },
+        {
+          "flag": "-c 100",
+          "what": "the first 100 bytes"
+        }
+      ]
+    },
+    {
+      "name": "tail",
+      "category": "text",
+      "summary": "Show the last lines of a file, or follow it as it grows.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-n 20",
+          "what": "the last 20 lines"
+        },
+        {
+          "flag": "-f",
+          "what": "keep watching and print new lines as they arrive"
+        }
+      ]
+    },
+    {
+      "name": "diff",
+      "category": "text",
+      "summary": "Show how two files differ.",
+      "package": "diffutils",
+      "flags": [
+        {
+          "flag": "-u",
+          "what": "unified format (what patches use)"
+        },
+        {
+          "flag": "-r",
+          "what": "compare whole folders"
+        },
+        {
+          "flag": "-q",
+          "what": "only say whether they differ"
+        }
+      ]
+    },
+    {
+      "name": "jq",
+      "category": "text",
+      "summary": "Query and reshape JSON.",
+      "package": "jq",
+      "flags": [
+        {
+          "flag": ".",
+          "what": "pretty-print"
+        },
+        {
+          "flag": ".items[].name",
+          "what": "pull a field out of every item"
+        },
+        {
+          "flag": "-r",
+          "what": "raw strings, without quotes"
+        }
+      ]
+    },
+    {
+      "name": "ripgrep",
+      "category": "text",
+      "summary": "A fast grep that skips hidden and ignored files by default.",
+      "commands": [
+        "rg"
+      ],
+      "package": "ripgrep",
+      "flags": [
+        {
+          "flag": "-i",
+          "what": "ignore case"
+        },
+        {
+          "flag": "-t py",
+          "what": "only search one file type"
+        },
+        {
+          "flag": "-l",
+          "what": "list matching files only"
+        }
+      ]
+    },
+    {
+      "name": "bat",
+      "category": "text",
+      "summary": "cat with syntax colours, line numbers and paging.",
+      "commands": [
+        "bat",
+        "batcat"
+      ],
+      "package": "bat",
+      "flags": [
+        {
+          "flag": "-p",
+          "what": "plain: no decorations"
+        },
+        {
+          "flag": "-l json",
+          "what": "force the language"
+        },
+        {
+          "flag": "-A",
+          "what": "show invisible characters"
+        }
+      ]
+    },
+    {
+      "name": "ls",
+      "category": "files",
+      "summary": "List the contents of a folder.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-l",
+          "what": "long form: permissions, owner, size, date"
+        },
+        {
+          "flag": "-a",
+          "what": "include hidden files"
+        },
+        {
+          "flag": "-h",
+          "what": "human sizes (K, M, G)"
+        },
+        {
+          "flag": "-t",
+          "what": "newest first"
+        }
+      ]
+    },
+    {
+      "name": "find",
+      "category": "files",
+      "summary": "Search a folder tree by name, type, size, age.",
+      "package": "findutils",
+      "flags": [
+        {
+          "flag": "-name '*.txt'",
+          "what": "match a name pattern"
+        },
+        {
+          "flag": "-type f",
+          "what": "files only (d = folders)"
+        },
+        {
+          "flag": "-mtime -7",
+          "what": "changed in the last 7 days"
+        },
+        {
+          "flag": "-exec CMD {} +",
+          "what": "run a command on what it finds"
+        }
+      ]
+    },
+    {
+      "name": "fd",
+      "category": "files",
+      "summary": "A simpler, faster find.",
+      "commands": [
+        "fd",
+        "fdfind"
+      ],
+      "package": "fd",
+      "packages": {
+        "fedora": "fd-find",
+        "debian": "fd-find"
+      },
+      "flags": [
+        {
+          "flag": "-e EXT",
+          "what": "only this extension"
+        },
+        {
+          "flag": "-H",
+          "what": "include hidden files"
+        },
+        {
+          "flag": "-x CMD",
+          "what": "run a command on each result"
+        }
+      ]
+    },
+    {
+      "name": "cp",
+      "category": "files",
+      "summary": "Copy files and folders.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-r",
+          "what": "copy folders and everything in them"
+        },
+        {
+          "flag": "-i",
+          "what": "ask before overwriting"
+        },
+        {
+          "flag": "-a",
+          "what": "archive: keep permissions, times, links"
+        }
+      ]
+    },
+    {
+      "name": "mv",
+      "category": "files",
+      "summary": "Move or rename files.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-i",
+          "what": "ask before overwriting"
+        },
+        {
+          "flag": "-n",
+          "what": "never overwrite"
+        }
+      ]
+    },
+    {
+      "name": "rm",
+      "category": "files",
+      "summary": "Delete files. There is no trash: gone is gone.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-r",
+          "what": "delete folders and everything in them"
+        },
+        {
+          "flag": "-i",
+          "what": "ask for each file"
+        },
+        {
+          "flag": "-f",
+          "what": "never ask, ignore missing files"
+        }
+      ]
+    },
+    {
+      "name": "chmod",
+      "category": "files",
+      "summary": "Change who may read, write or run a file.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "+x",
+          "what": "make it runnable"
+        },
+        {
+          "flag": "644",
+          "what": "owner read/write, everyone else read"
+        },
+        {
+          "flag": "-R",
+          "what": "the whole folder tree"
+        }
+      ]
+    },
+    {
+      "name": "du",
+      "category": "files",
+      "summary": "How much disk space files and folders use.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-h",
+          "what": "human sizes"
+        },
+        {
+          "flag": "-s",
+          "what": "one total per argument"
+        },
+        {
+          "flag": "-d 1",
+          "what": "only one level deep"
+        }
+      ]
+    },
+    {
+      "name": "df",
+      "category": "files",
+      "summary": "How full each disk is.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-h",
+          "what": "human sizes"
+        },
+        {
+          "flag": "-T",
+          "what": "show the filesystem type"
+        }
+      ]
+    },
+    {
+      "name": "stat",
+      "category": "files",
+      "summary": "Everything about one file: size, owner, times, inode.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-c '%s'",
+          "what": "print only the size (a format string)"
+        }
+      ]
+    },
+    {
+      "name": "rsync",
+      "category": "files",
+      "summary": "Copy only what changed, locally or over ssh.",
+      "package": "rsync",
+      "flags": [
+        {
+          "flag": "-a",
+          "what": "archive: recurse and keep everything"
+        },
+        {
+          "flag": "-v",
+          "what": "say what it copies"
+        },
+        {
+          "flag": "--delete",
+          "what": "remove files the source no longer has"
+        },
+        {
+          "flag": "-n",
+          "what": "dry run: show, change nothing"
+        }
+      ]
+    },
+    {
+      "name": "tree",
+      "category": "files",
+      "summary": "Draw a folder and its contents as a tree.",
+      "package": "tree",
+      "flags": [
+        {
+          "flag": "-L 2",
+          "what": "only two levels deep"
+        },
+        {
+          "flag": "-a",
+          "what": "include hidden files"
+        },
+        {
+          "flag": "-d",
+          "what": "folders only"
+        }
+      ]
+    },
+    {
+      "name": "xargs",
+      "category": "files",
+      "summary": "Turn lines of input into arguments for another command.",
+      "package": "findutils",
+      "flags": [
+        {
+          "flag": "-0",
+          "what": "items are separated by NUL (pairs with find -print0)"
+        },
+        {
+          "flag": "-n 1",
+          "what": "one item per command"
+        },
+        {
+          "flag": "-P 4",
+          "what": "run four at once"
+        }
+      ]
+    },
+    {
+      "name": "tar",
+      "category": "archives",
+      "summary": "Bundle files into one archive (and unbundle).",
+      "package": "tar",
+      "flags": [
+        {
+          "flag": "-c",
+          "what": "create"
+        },
+        {
+          "flag": "-x",
+          "what": "extract"
+        },
+        {
+          "flag": "-z",
+          "what": "through gzip (.tar.gz)"
+        },
+        {
+          "flag": "-f FILE",
+          "what": "the archive file"
+        },
+        {
+          "flag": "-t",
+          "what": "list what is inside"
+        }
+      ]
+    },
+    {
+      "name": "gzip",
+      "category": "archives",
+      "summary": "Compress one file (.gz).",
+      "package": "gzip",
+      "flags": [
+        {
+          "flag": "-d",
+          "what": "decompress"
+        },
+        {
+          "flag": "-k",
+          "what": "keep the original"
+        },
+        {
+          "flag": "-9",
+          "what": "smallest, slowest"
+        }
+      ]
+    },
+    {
+      "name": "zip",
+      "category": "archives",
+      "summary": "Make a .zip archive.",
+      "package": "zip",
+      "flags": [
+        {
+          "flag": "-r",
+          "what": "include folders"
+        },
+        {
+          "flag": "-e",
+          "what": "encrypt with a password"
+        }
+      ]
+    },
+    {
+      "name": "unzip",
+      "category": "archives",
+      "summary": "Open a .zip archive.",
+      "package": "unzip",
+      "flags": [
+        {
+          "flag": "-l",
+          "what": "list without extracting"
+        },
+        {
+          "flag": "-d DIR",
+          "what": "extract into a folder"
+        }
+      ]
+    },
+    {
+      "name": "xz",
+      "category": "archives",
+      "summary": "Strong compression (.xz).",
+      "package": "xz",
+      "packages": {
+        "debian": "xz-utils"
+      },
+      "flags": [
+        {
+          "flag": "-d",
+          "what": "decompress"
+        },
+        {
+          "flag": "-k",
+          "what": "keep the original"
+        },
+        {
+          "flag": "-T 0",
+          "what": "use every CPU"
+        }
+      ]
+    },
+    {
+      "name": "zstd",
+      "category": "archives",
+      "summary": "Fast compression (.zst).",
+      "package": "zstd",
+      "flags": [
+        {
+          "flag": "-d",
+          "what": "decompress"
+        },
+        {
+          "flag": "-19",
+          "what": "smallest"
+        },
+        {
+          "flag": "--rm",
+          "what": "delete the original after"
+        }
+      ]
+    },
+    {
+      "name": "curl",
+      "category": "network",
+      "summary": "Fetch or send anything over a URL.",
+      "package": "curl",
+      "flags": [
+        {
+          "flag": "-O",
+          "what": "save with the remote file name"
+        },
+        {
+          "flag": "-L",
+          "what": "follow redirects"
+        },
+        {
+          "flag": "-s",
+          "what": "silent"
+        },
+        {
+          "flag": "-o FILE",
+          "what": "save to this file"
+        }
+      ]
+    },
+    {
+      "name": "wget",
+      "category": "network",
+      "summary": "Download files, including whole sites.",
+      "package": "wget",
+      "packages": {
+        "fedora": "wget2-wget"
+      },
+      "flags": [
+        {
+          "flag": "-c",
+          "what": "continue a partial download"
+        },
+        {
+          "flag": "-r",
+          "what": "follow links (recursive)"
+        },
+        {
+          "flag": "-q",
+          "what": "quiet"
+        }
+      ]
+    },
+    {
+      "name": "ping",
+      "category": "network",
+      "summary": "Is that machine reachable, and how fast?",
+      "package": "iputils",
+      "packages": {
+        "debian": "iputils-ping"
+      },
+      "flags": [
+        {
+          "flag": "-c 4",
+          "what": "stop after four pings"
+        }
+      ]
+    },
+    {
+      "name": "ss",
+      "category": "network",
+      "summary": "Which network connections and listening ports are open.",
+      "package": "iproute2",
+      "packages": {
+        "fedora": "iproute"
+      },
+      "flags": [
+        {
+          "flag": "-t",
+          "what": "TCP"
+        },
+        {
+          "flag": "-u",
+          "what": "UDP"
+        },
+        {
+          "flag": "-l",
+          "what": "listening only"
+        },
+        {
+          "flag": "-p",
+          "what": "which program owns each"
+        }
+      ]
+    },
+    {
+      "name": "dig",
+      "category": "network",
+      "summary": "Ask DNS what a name points to.",
+      "package": "bind-utils",
+      "packages": {
+        "debian": "bind9-dnsutils",
+        "arch": "bind"
+      },
+      "flags": [
+        {
+          "flag": "+short",
+          "what": "just the answer"
+        },
+        {
+          "flag": "MX",
+          "what": "ask for mail servers instead of addresses"
+        }
+      ]
+    },
+    {
+      "name": "nc",
+      "category": "network",
+      "summary": "Netcat: open a raw connection, or listen on a port.",
+      "commands": [
+        "nc",
+        "ncat"
+      ],
+      "package": "netcat",
+      "packages": {
+        "fedora": "nmap-ncat",
+        "debian": "netcat-openbsd",
+        "arch": "openbsd-netcat"
+      },
+      "flags": [
+        {
+          "flag": "-l PORT",
+          "what": "listen"
+        },
+        {
+          "flag": "-z",
+          "what": "just check whether a port is open"
+        },
+        {
+          "flag": "-v",
+          "what": "say what is happening"
+        }
+      ]
+    },
+    {
+      "name": "ssh",
+      "category": "network",
+      "summary": "Log in to, or run a command on, another machine.",
+      "package": "openssh",
+      "packages": {
+        "fedora": "openssh-clients",
+        "debian": "openssh-client"
+      },
+      "flags": [
+        {
+          "flag": "-p PORT",
+          "what": "a port other than 22"
+        },
+        {
+          "flag": "-i KEY",
+          "what": "use this key"
+        },
+        {
+          "flag": "-L 8080:host:80",
+          "what": "forward a local port"
+        }
+      ]
+    },
+    {
+      "name": "ps",
+      "category": "processes",
+      "summary": "A snapshot of running processes.",
+      "package": "procps-ng",
+      "packages": {
+        "debian": "procps"
+      },
+      "flags": [
+        {
+          "flag": "aux",
+          "what": "every process, with owner, CPU and memory"
+        },
+        {
+          "flag": "-ef",
+          "what": "every process, full command lines"
+        },
+        {
+          "flag": "--forest",
+          "what": "show who started whom"
+        }
+      ]
+    },
+    {
+      "name": "top",
+      "category": "processes",
+      "summary": "A live view of what is using the CPU and memory.",
+      "package": "procps-ng",
+      "packages": {
+        "debian": "procps"
+      },
+      "flags": [
+        {
+          "flag": "-o %MEM",
+          "what": "sort by memory"
+        },
+        {
+          "flag": "-u USER",
+          "what": "one user's processes"
+        }
+      ]
+    },
+    {
+      "name": "htop",
+      "category": "processes",
+      "summary": "A friendlier, colourful top.",
+      "package": "htop",
+      "flags": [
+        {
+          "flag": "-u USER",
+          "what": "one user's processes"
+        },
+        {
+          "flag": "-t",
+          "what": "tree view"
+        }
+      ]
+    },
+    {
+      "name": "kill",
+      "category": "processes",
+      "summary": "Send a signal to a process (by default: please stop). bash has a kill builtin too.",
+      "package": "util-linux",
+      "packages": {
+        "debian": "procps"
+      },
+      "flags": [
+        {
+          "flag": "-9",
+          "what": "SIGKILL: stop now, no clean-up"
+        },
+        {
+          "flag": "-l",
+          "what": "list the signal names"
+        }
+      ]
+    },
+    {
+      "name": "pgrep",
+      "category": "processes",
+      "summary": "Find process ids by name (pkill: signal them).",
+      "package": "procps-ng",
+      "packages": {
+        "debian": "procps"
+      },
+      "flags": [
+        {
+          "flag": "-a",
+          "what": "show the full command line"
+        },
+        {
+          "flag": "-u USER",
+          "what": "one user's processes"
+        }
+      ]
+    },
+    {
+      "name": "lsof",
+      "category": "processes",
+      "summary": "Which process has which file or port open.",
+      "package": "lsof",
+      "flags": [
+        {
+          "flag": "-i :8080",
+          "what": "who is using port 8080"
+        },
+        {
+          "flag": "+D DIR",
+          "what": "who has files open in a folder"
+        }
+      ]
+    },
+    {
+      "name": "watch",
+      "category": "processes",
+      "summary": "Re-run a command every few seconds and show the output.",
+      "package": "procps-ng",
+      "packages": {
+        "debian": "procps"
+      },
+      "flags": [
+        {
+          "flag": "-n 5",
+          "what": "every five seconds"
+        },
+        {
+          "flag": "-d",
+          "what": "highlight what changed"
+        }
+      ]
+    },
+    {
+      "name": "systemctl",
+      "category": "processes",
+      "summary": "Start, stop and inspect systemd services and timers.",
+      "package": "systemd",
+      "flags": [
+        {
+          "flag": "status UNIT",
+          "what": "is it running, and its last log lines"
+        },
+        {
+          "flag": "--user",
+          "what": "your own services, not the system's"
+        },
+        {
+          "flag": "list-timers",
+          "what": "what runs on a schedule"
+        }
+      ]
+    },
+    {
+      "name": "ffmpeg",
+      "category": "media",
+      "summary": "Convert, cut and inspect audio and video.",
+      "package": "ffmpeg",
+      "packages": {
+        "fedora": "ffmpeg-free"
+      },
+      "flags": [
+        {
+          "flag": "-i FILE",
+          "what": "the input"
+        },
+        {
+          "flag": "-ss 00:01:00",
+          "what": "start at one minute"
+        },
+        {
+          "flag": "-t 10",
+          "what": "only ten seconds"
+        },
+        {
+          "flag": "-c copy",
+          "what": "copy the streams, no re-encoding"
+        }
+      ]
+    },
+    {
+      "name": "magick",
+      "category": "media",
+      "summary": "ImageMagick: resize, convert and edit images.",
+      "commands": [
+        "magick",
+        "convert"
+      ],
+      "package": "imagemagick",
+      "packages": {
+        "fedora": "ImageMagick"
+      },
+      "flags": [
+        {
+          "flag": "-resize 50%",
+          "what": "half size"
+        },
+        {
+          "flag": "-quality 85",
+          "what": "JPEG quality"
+        },
+        {
+          "flag": "-strip",
+          "what": "drop metadata"
+        }
+      ]
+    },
+    {
+      "name": "exiftool",
+      "category": "media",
+      "summary": "Read and write photo and file metadata.",
+      "package": "perl-image-exiftool",
+      "packages": {
+        "fedora": "perl-Image-ExifTool",
+        "debian": "libimage-exiftool-perl"
+      },
+      "flags": [
+        {
+          "flag": "-all=",
+          "what": "remove all metadata"
+        },
+        {
+          "flag": "-DateTimeOriginal",
+          "what": "show when the photo was taken"
+        }
+      ]
+    },
+    {
+      "name": "sox",
+      "category": "media",
+      "summary": "Convert and process audio.",
+      "package": "sox",
+      "flags": [
+        {
+          "flag": "-v 0.5",
+          "what": "half volume"
+        },
+        {
+          "flag": "trim 0 10",
+          "what": "keep the first ten seconds"
+        }
+      ]
+    },
+    {
+      "name": "yt-dlp",
+      "category": "media",
+      "summary": "Download video and audio from websites.",
+      "package": "yt-dlp",
+      "flags": [
+        {
+          "flag": "-x",
+          "what": "audio only"
+        },
+        {
+          "flag": "-f best",
+          "what": "best quality"
+        },
+        {
+          "flag": "-o TEMPLATE",
+          "what": "name the files"
+        }
+      ]
+    },
+    {
+      "name": "pdftotext",
+      "category": "media",
+      "summary": "Pull the text out of a PDF.",
+      "package": "poppler-utils",
+      "packages": {
+        "arch": "poppler"
+      },
+      "flags": [
+        {
+          "flag": "-layout",
+          "what": "keep the page layout"
+        },
+        {
+          "flag": "-f 2 -l 3",
+          "what": "only pages 2 to 3"
+        }
+      ]
+    }
+  ]
+}

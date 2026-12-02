@@ -14,4 +14,9 @@
   <gresource prefix="/io/github/scott8420/Mage/icons/scalable/apps">
     <file preprocess="xml-stripblanks" alias="mage-logo-symbolic.svg">icons/scalable/apps/mage-logo-symbolic.svg</file>
   </gresource>
+  <!-- s002: the curated catalog of console apps (model/Catalog.hpp). Read with
+       g_resources_lookup_data at startup; the selftest reads the same file. -->
+  <gresource prefix="/io/github/scott8420/Mage">
+    <file alias="catalog.json">catalog/catalog.json</file>
+  </gresource>
 </gresources>

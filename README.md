@@ -19,8 +19,10 @@ them -- but learning them means years of immersion. Mage closes that gap:
 - **Triggers** -- run a script on a timer, a file change, a device plugged in,
   login.
 
-Status: **seed** (s001). The app is Cairn's spine renamed; the Mage surfaces
-arrive milestone by milestone (see `docs/` in the workspace).
+Status: **milestone 1** (s002): the Inventory page -- the catalog of console
+apps scanned against this machine, with Install through PackageKit. Cairn's
+demo pages are still in the sidebar; the rest of Mage arrives milestone by
+milestone (see `docs/` in the workspace).
 
 ## Build & run
 
@@ -32,7 +34,9 @@ arrive milestone by milestone (see `docs/` in the workspace).
 ./uninstall.sh
 ```
 
-Deps (Fedora): `gtkmm4.0-devel spdlog-devel cmake gcc-c++`.
+Deps (Fedora): `gtkmm4.0-devel spdlog-devel cmake gcc-c++`. Installing tools
+from the Inventory page needs PackageKit (`PackageKit`, on by default in
+Fedora Workstation).
 Deps (Ubuntu/Debian): `libgtkmm-4.0-dev libspdlog-dev cmake g++`.
 
 ## License
