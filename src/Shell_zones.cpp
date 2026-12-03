@@ -230,6 +230,8 @@ void Shell::build_document_page() {  // zone: welcome | editor
     m_run->on_ran_clean = [this](const std::string& script) {
         // A clean run of a script counts once for each idea it uses.
         m_mastery.ran_clean(model::concepts_in(script, model::LexParser().parse(script)));
+        // s009: the lesson-track step that sent the person here is done.
+        if (!m_pending_step.empty()) { m_mastery.steps.insert(m_pending_step); m_pending_step.clear(); }
         save_mastery();
     };
     m_run->set_paths((std::filesystem::path(Glib::get_user_cache_dir()) / "mage" / "sandbox").string(),
@@ -258,6 +260,7 @@ void Shell::build_pages() {  // zone: the pattern pages
     // s007 -- milestone 6: mastery first (the other pages read it), then the
     // Concepts page.
     build_concepts_page();
+    build_tracks_page();   // s009
 
     // s004 -- milestone 3: the recipes, between the tools and the script.
     build_grimoire_page();
@@ -512,6 +515,33 @@ void Shell::build_concepts_page() {  // zone: the Concepts page
     m_stack.add(*m_concepts, "concepts", "Concepts");
 }
 
+void Shell::build_tracks_page() {  // zone: the Tracks page (s009)
+    m_tracks_page = std::make_unique<TracksPage>("shell.tracks.page");
+    m_tracks_page->set_mastery(&m_mastery);
+    m_tracks_page->on_concept = [this](const std::string& id) { show_concept(id); };
+    m_tracks_page->on_try_script = [this](const std::string& key, const std::string& script) {
+        m_pending_step = key;
+        on_open_script(script);
+    };
+    m_tracks_page->on_try_recipe = [this](const std::string& key, const std::string& recipe) {
+        m_pending_step = key;
+        m_stack.set_visible_child("grimoire");
+        m_grimoire.select(recipe);
+    };
+    m_tracks_page->on_try_trigger = [this](const std::string& key, const std::string& script) {
+        m_pending_trigger_step = key;
+        if (!m_triggers_page) return;
+        m_stack.set_visible_child("triggers");
+        m_triggers_page->new_from("Back up Mage's settings", script);
+    };
+    m_tracks_page->on_mark = [this](const std::string& key, bool done) {
+        if (done) m_mastery.steps.insert(key);
+        else      m_mastery.steps.erase(key);
+        save_mastery();
+    };
+    m_stack.add(*m_tracks_page, "tracks", "Tracks");
+}
+
 void Shell::show_concept(const std::string& id) {  // handler
     if (!m_concepts) return;
     m_stack.set_visible_child("concepts");
@@ -522,6 +552,7 @@ void Shell::save_mastery() {  // helper
     if (!m_mastery_file.empty() && !model::save_mastery(m_mastery_file, m_mastery))
         if (auto lg = log::get(log::Area::Io)) lg->warn("mastery: could not save '{}'", m_mastery_file);
     if (m_concepts) m_concepts->refresh();
+    if (m_tracks_page) m_tracks_page->refresh();
     m_grimoire.sync_teaching();
     sync_doc_teaching();
     if (m_run) m_run->sync_teaching();
@@ -555,6 +586,12 @@ void Shell::build_triggers_page() {  // zone: the Triggers page
         return {core::doc_display_name(m_doc), m_doc_view.get_buffer()->get_text(true)};
     };
     m_triggers_page->on_concept = [this](const std::string& id) { show_concept(id); };
+    m_triggers_page->on_installed = [this](const std::string&) {
+        if (m_pending_trigger_step.empty()) return;
+        m_mastery.steps.insert(m_pending_trigger_step);   // s009: the backup track's last step
+        m_pending_trigger_step.clear();
+        save_mastery();
+    };
     const std::filesystem::path data = std::filesystem::path(Glib::get_user_data_dir()) / "mage";
     m_triggers_page->set_paths((data / "triggers.json").string(), (data / "triggers").string(),
                                (std::filesystem::path(Glib::get_user_config_dir()) / "systemd" / "user").string(),

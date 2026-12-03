@@ -14,6 +14,7 @@
 #include "ConceptsPage.hpp"
 #include "TeachBar.hpp"
 #include "TriggersPage.hpp"   // s008: triggers
+#include "TracksPage.hpp"     // s009: lesson tracks
 #include "GrimoirePage.hpp"  // s004: recipes + wizard
 #include "model/Recipe.hpp"
 #include "model/Catalog.hpp"
@@ -151,6 +152,7 @@ private:
     void rescan_inventory();                      // category: helper: $PATH + distro -> m_inventory -> the page
     void build_triggers_page();                   // category: zone: s008 -- the Triggers page
     void on_new_trigger();                        // category: handler: s008 -- a trigger for the open script
+    void build_tracks_page();                     // category: zone: s009 -- the Tracks page
     void build_concepts_page();                   // category: zone: s007 -- the Concepts page, mastery
     void show_concept(const std::string& id);     // category: handler: s007 -- a concept link anywhere
     void save_mastery();                          // category: helper: s007 -- mastery to disk, repaint
@@ -248,6 +250,10 @@ private:
     std::string                   m_doc_revealed;   // the doc task "Explain this" was pressed for
     // s008 -- milestone 7: triggers.
     std::unique_ptr<TriggersPage> m_triggers_page;
+    // s009 -- milestone 8: lesson tracks. A step's Try it leaves its key here;
+    // the next clean run (or installed trigger) marks it done.
+    std::unique_ptr<TracksPage>   m_tracks_page;
+    std::string                   m_pending_step, m_pending_trigger_step;
 };
 
 }  // namespace mage

@@ -15,6 +15,7 @@
 
 #include <cstddef>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -55,6 +56,7 @@ struct ConceptProgress {
 struct Mastery {
     std::map<std::string, ConceptProgress> concepts;
     std::vector<std::string> just_do_it;   // task keys switched to Just do it
+    std::set<std::string> steps;           // s009: lesson-track steps done ("text/count")
 
     bool known(const std::string& id) const;
     void saw(const std::string& id);

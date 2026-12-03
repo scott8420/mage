@@ -30,6 +30,7 @@
 #include "model/Plan.hpp"
 #include "model/Concept.hpp"
 #include "model/Trigger.hpp"
+#include "model/Track.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>   // getpid (s005)
@@ -852,6 +853,15 @@ int main() {
                 check("concepts: some recipes have a pipeline to show", piped >= 2, std::to_string(piped));
             }
 
+            // s009: every track step points at things that exist.
+            {
+                std::set<std::string> rids;
+                for (const auto& r : g->recipes) rids.insert(r.id);
+                const auto lint = m::lint_tracks(rids);
+                check("tracks: three tracks, every step's concept and recipe exist, quizzes answered in the script",
+                      lint.empty() && m::tracks().size() >= 3, lint.empty() ? "" : lint.front());
+            }
+
             // Run two for real, in a temp folder, with a hostile file name.
             const auto run = [&](const std::string& id, m::Values v) {
                 std::string e;
@@ -1453,6 +1463,61 @@ int main() {
                   !fs::exists(dir / "units" / "mage-odd-5.service") && !fs::exists(m::script_file(f, sd)));
         }
         fs::remove_all(dir);
+    }
+
+    // -- Lesson tracks (s009) -------------------------------------------------------
+    {
+        namespace m = mage::model;
+        namespace fs = std::filesystem;
+        // Every Script and Trigger step runs cleanly in a fresh sandbox, like Try it.
+        const auto box = (fs::temp_directory_path() / "mage_selftest_tracks").string();
+        fs::remove_all(box);
+        bool all_ok = true;
+        std::string why;
+        for (const auto& t : m::tracks())
+            for (const auto& st : t.steps) {
+                if (st.kind != m::StepKind::Script) continue;
+                std::string w;
+                if (!m::make_sandbox(box, w)) { all_ok = false; why = w; break; }
+                std::ofstream(fs::path(box) / ".step.sh") << st.target;
+                const int rc = std::system(("cd '" + box + "' && bash .step.sh >/dev/null 2>&1").c_str());
+                if (rc != 0) { all_ok = false; why = m::step_key(t, st); }
+            }
+        check("tracks: every script step runs cleanly in the sandbox (real bash)", all_ok, why);
+        fs::remove_all(box);
+        {
+            const auto& trig = m::tracks().back().steps.back();
+            check("tracks: the backup track ends with a trigger", trig.kind == m::StepKind::Trigger);
+            const auto f = fs::temp_directory_path() / "mage_selftest_trig.sh";
+            std::ofstream(f) << trig.target;
+            check("tracks: the trigger step's script is valid bash",
+                  std::system(("bash -n '" + f.string() + "' 2>/dev/null").c_str()) == 0);
+            fs::remove(f);
+        }
+
+        const m::Quiz q{"?", {"-i", "--ignore-case", "wc -l"}, "hint"};
+        check("tracks: quiz answers -- trimmed, quotes and extra blanks forgiven, case kept",
+              m::quiz_right(q, " -i ") && m::quiz_right(q, "'-i'") && m::quiz_right(q, "wc   -l") &&
+              !m::quiz_right(q, "-I") && !m::quiz_right(q, "") && !m::quiz_right(q, "i"));
+
+        const auto* text = m::find_track("text");
+        m::Mastery ms;
+        check("tracks: a fresh start -- nothing done, the first step next",
+              text && m::steps_done(*text, ms) == 0 && m::next_step(*text, ms) == &text->steps[0]);
+        ms.saw("streams");
+        check("tracks: reading the lesson finishes a concept step", m::steps_done(*text, ms) == 1 &&
+                                                                     m::next_step(*text, ms) == &text->steps[1]);
+        const auto& casey = text->steps[2];
+        check("tracks: a question is asked while its idea is new", m::step_asks(casey, ms));
+        ms.say(casey.idea, 1);
+        check("tracks: ... and skipped once the idea is known", !m::step_asks(casey, ms));
+        for (const auto& st : text->steps) ms.steps.insert(m::step_key(*text, st));
+        check("tracks: all marked = finished", m::next_step(*text, ms) == nullptr &&
+                                               m::steps_done(*text, ms) == text->steps.size());
+        const auto mf = (fs::temp_directory_path() / "mage_selftest_tracks_m" / "mastery.json").string();
+        m::save_mastery(mf, ms);
+        check("tracks: steps done are kept with the mastery", m::load_mastery(mf).steps == ms.steps);
+        fs::remove_all(fs::path(mf).parent_path());
     }
 
     // -- About (s006b): every linked library is credited -------------------------

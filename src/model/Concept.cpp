@@ -471,6 +471,9 @@ Mastery load_mastery(const std::string& file) {
                     p.said = std::clamp(v->get<int>(), -1, 1);
                 m.concepts[it.key()] = p;
             }
+        if (auto st = j.find("steps"); st != j.end() && st->is_array())
+            for (const auto& v : *st)
+                if (v.is_string() && v.get<std::string>().size() < 200) m.steps.insert(v.get<std::string>());
         if (auto t = j.find("just_do_it"); t != j.end() && t->is_array())
             for (const auto& v : *t)
                 if (v.is_string()) m.set_teach(v.get<std::string>(), false);
@@ -489,6 +492,7 @@ bool save_mastery(const std::string& file, const Mastery& m) {
         for (const auto& [id, p] : m.concepts)
             j["concepts"][id] = {{"seen", p.seen}, {"used", p.used}, {"said", p.said}};
         j["just_do_it"] = m.just_do_it;
+        j["steps"] = m.steps;
         const std::string tmp = file + ".tmp";
         {
             std::ofstream f(tmp);

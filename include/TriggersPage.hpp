@@ -45,6 +45,9 @@ public:
 
     // From the Script page ("Run it on a trigger…"): a new trigger for it.
     void new_from_script();
+    // s009: a new trigger for a given script (a lesson track's last step).
+    void new_from(const std::string& title, const std::string& text);
+    std::function<void(const std::string& id)> on_installed;
 
 private:
     void rebuild_list();

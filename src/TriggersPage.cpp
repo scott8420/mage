@@ -123,6 +123,7 @@ TriggersPage::TriggersPage(std::string_view name, const model::Inventory* inv, b
 
     m_right.append(*heading("Runs this script"));
     m_source.set_xalign(0.0f);
+    m_source.set_wrap(true);
     m_source.add_css_class("dim");
     m_right.append(m_source);
     m_script.set_editable(false);
@@ -372,6 +373,10 @@ void TriggersPage::select(const std::string& id) {
 void TriggersPage::new_from_script() {
     std::string title, text;
     if (script_source) std::tie(title, text) = script_source();
+    new_from(title, text);
+}
+
+void TriggersPage::new_from(const std::string& title, const std::string& text) {
     if (text.find_first_not_of(" \t\r\n") == std::string::npos) {
         m_right.set_visible(false);
         m_empty.set_visible(true);
@@ -387,7 +392,7 @@ void TriggersPage::new_from_script() {
     m_draft.id = model::unique_id(model::slug(base), m_triggers);
     m_draft.script = text;
     m_draft.when = model::When::Daily;
-    m_source.set_text("From “" + title + "” on the Script page. Installing copies it: later edits there do not "
+    m_source.set_text("From “" + title + "”. Installing copies the script: later edits to " + title + " do not "
                       "change this trigger.");
     m_list.unselect_all();
     m_empty.set_visible(false);
@@ -537,6 +542,7 @@ void TriggersPage::install_units(const std::string& id) {
         m_systemd->install(m_draft, [this, id, alive = m_alive](bool ok, const std::string& why2) {
             if (!*alive) return;
             if (auto* t = find(id)) t->installed = ok || t->installed;
+            if (ok && on_installed) on_installed(id);
             save();
             rebuild_list();
             set_busy(false, ok ? "Installed: it runs " + model::describe(m_draft, m_home) + "."
