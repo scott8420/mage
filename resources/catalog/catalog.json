@@ -502,6 +502,18 @@
       ]
     },
     {
+      "name": "sha256sum",
+      "category": "files",
+      "summary": "A fingerprint of a file's contents: the same contents, the same 64 characters.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-c FILE",
+          "what": "check files against a list of fingerprints"
+        }
+      ]
+    },
+    {
       "name": "df",
       "category": "files",
       "summary": "How full each disk is.",
@@ -958,7 +970,7 @@
     {
       "name": "pgrep",
       "category": "processes",
-      "summary": "Find process ids by name (pkill: signal them).",
+      "summary": "Find process ids by name; pkill signals them.",
       "package": "procps-ng",
       "packages": {
         "debian": "procps"
@@ -972,6 +984,10 @@
           "flag": "-u USER",
           "what": "one user's processes"
         }
+      ],
+      "commands": [
+        "pgrep",
+        "pkill"
       ]
     },
     {

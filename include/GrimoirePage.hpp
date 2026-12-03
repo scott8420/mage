@@ -18,6 +18,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 #include <string_view>
 
 namespace mage {
@@ -73,6 +74,7 @@ private:
     bool                    m_revealed = false;     // "Explain this", this recipe only
     bool                    m_show_known = false;   // unfold the pieces you know
     bool                    m_painting = false;
+    std::vector<std::size_t> m_order;   // list row -> recipe index (s010: grouped)
 
     widgets::Entry          m_ask;
     widgets::Button         m_plan;

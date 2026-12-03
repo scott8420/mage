@@ -2,7 +2,9 @@
 
 #include "json.hpp"
 
+#include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <set>
 
 namespace mage::model {
@@ -139,6 +141,39 @@ Values defaults(const Recipe& r) {
     Values v;
     for (const auto& p : r.params) v[p.id] = p.def;
     return v;
+}
+
+namespace {
+struct Cat { const char* id; const char* title; };
+constexpr Cat kCats[] = {
+    {"planned", "Planned by Claude"}, {"mine", "My recipes"},
+    {"text", "Text"}, {"files", "Files"}, {"archives", "Archives"},
+    {"network", "Network"}, {"processes", "Processes"}, {"media", "Media"},
+};
+}  // namespace
+
+int category_rank(const std::string& category) {
+    for (std::size_t i = 0; i < std::size(kCats); ++i)
+        if (category == kCats[i].id) return static_cast<int>(i);
+    return static_cast<int>(std::size(kCats));
+}
+
+std::string category_title(const std::string& category) {
+    for (const auto& c : kCats)
+        if (category == c.id) return c.title;
+    if (category.empty()) return "Other";
+    std::string t = category;
+    t[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(t[0])));
+    return t;
+}
+
+std::vector<std::size_t> list_order(const Grimoire& g) {
+    std::vector<std::size_t> order(g.recipes.size());
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        return category_rank(g.recipes[a].category) < category_rank(g.recipes[b].category);
+    });
+    return order;
 }
 
 std::string shell_quote(const std::string& s) {

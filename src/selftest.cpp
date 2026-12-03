@@ -797,7 +797,27 @@ int main() {
         check("recipes: the shipped recipes.json parses and validates", g.has_value(), err);
         const auto cat = m::parse_catalog(slurp(MAGE_CATALOG_FILE), err);
         if (g && cat) {
-            check("recipes: at least 10", g->recipes.size() >= 10, std::to_string(g->recipes.size()));
+            {
+                // s010: the list is grouped, Claude's and mine first, each group once.
+                m::Grimoire gg = *g;
+                m::Recipe mine = gg.recipes.back(); mine.id = "zz-mine"; mine.category = "mine";
+                gg.recipes.push_back(mine);
+                const auto order = m::list_order(gg);
+                bool grouped = order.size() == gg.recipes.size() && gg.recipes[order[0]].category == "mine";
+                std::set<std::string> closed;
+                std::string prev;
+                for (const auto i : order) {
+                    const auto& c = gg.recipes[i].category;
+                    if (c != prev) { if (closed.count(c)) grouped = false; closed.insert(prev); prev = c; }
+                }
+                bool titled = true;
+                for (const auto& r : g->recipes)
+                    if (m::category_rank(r.category) >= 8) titled = false;
+                check("recipes: the list is grouped by category, my recipes first, every category known",
+                      grouped && titled && m::category_title("text") == "Text" &&
+                      m::category_title("planned") == "Planned by Claude");
+            }
+            check("recipes: at least 30 (s010)", g->recipes.size() >= 30, std::to_string(g->recipes.size()));
             bool tools_known = true;
             std::string unknown;
             for (const auto& r : g->recipes)
@@ -894,6 +914,62 @@ int main() {
                   run("pull-column", {{"file", "c.csv"}, {"column", "1"}, {"separator", ","}}) == "a\nb\nc\n");
             check("recipes: sum-column",
                   run("sum-column", {{"file", "c.csv"}, {"column", "2"}, {"separator", ","}}) == "42\n");
+
+            // s010: the new recipes, for real, on awkward names.
+            {
+                const auto del = run("delete-lines", {{"file", odd}, {"word", "beta"}});
+                check("recipes: delete-lines on a hostile name", del == "alpha one\nALPHA two\n" && !fs::exists(base / "PWNED"), del);
+                std::ofstream(base / "a list.txt") << "x\ny\nz\n";
+                std::ofstream(base / "b list.txt") << "y\n";
+                const auto only = run("only-in-first", {{"file", "a list.txt"}, {"other", "b list.txt"}});
+                check("recipes: only-in-first", only == "x\nz\n", only);
+                std::ofstream(base / "v.csv") << "b,1\na,2\nb,3\n";
+                const auto vals = run("column-values", {{"file", "v.csv"}, {"column", "1"}, {"separator", ","}});
+                check("recipes: column-values", vals == "a\nb\n", vals);
+                const auto diffed = run("compare-files", {{"old", "a list.txt"}, {"new", "b list.txt"}});
+                check("recipes: compare-files shows - and + lines", diffed.find("-x\n") != std::string::npos &&
+                                                                     diffed.find("a list.txt") != std::string::npos, diffed);
+                const auto wc = run("count-words", {{"file", odd}});
+                check("recipes: count-words", wc.find(" 3 ") != std::string::npos || wc.rfind("3 ", 0) == 0, wc);
+
+                const auto pics = base / "my pics";
+                fs::create_directories(pics);
+                std::ofstream(pics / "a 'b' $(x).jpeg") << "1";
+                std::ofstream(pics / "c.jpeg") << "2";
+                std::ofstream(pics / "d.png") << "3";
+                run("rename-many", {{"folder", "my pics"}, {"from", "jpeg"}, {"to", "jpg"}, {"prefix", "trip "}});
+                check("recipes: rename-many changes the ending and adds the prefix, nothing else",
+                      fs::exists(pics / "trip a 'b' $(x).jpg") && fs::exists(pics / "trip c.jpg") &&
+                      fs::exists(pics / "d.png") && !fs::exists(pics / "c.jpeg") && !fs::exists(base / "PWNED"));
+
+                const auto recent = run("changed-recently", {{"folder", "my pics"}, {"days", "2"}});
+                check("recipes: changed-recently lists new files", recent.find("trip c.jpg") != std::string::npos, recent);
+
+                const auto dup = base / "dup dir";
+                fs::create_directories(dup);
+                std::ofstream(dup / "one") << "same";
+                std::ofstream(dup / "two") << "same";
+                std::ofstream(dup / "three") << "other";
+                const auto dups = run("duplicates", {{"folder", "dup dir"}});
+                check("recipes: duplicates finds the pair and only the pair",
+                      dups.find("/one") != std::string::npos && dups.find("/two") != std::string::npos &&
+                      dups.find("three") == std::string::npos, dups);
+
+                fs::create_directories(base / "e" / "with" / "empty");
+                fs::create_directories(base / "e" / "full");
+                std::ofstream(base / "e" / "full" / "f") << "x";
+                run("delete-empty-folders", {{"folder", "e"}});
+                check("recipes: delete-empty-folders removes empty ones (and those left empty), keeps the rest",
+                      !fs::exists(base / "e" / "with") && fs::exists(base / "e" / "full" / "f"));
+
+                std::system(("cd '" + base.string() + "' && tar -czf 'pack $(x).tar.gz' 'dup dir'").c_str());
+                const auto un = run("extract-archive", {{"archive", "pack $(x).tar.gz"}, {"into", "out 'dir'"}});
+                check("recipes: extract-archive unpacks a .tar.gz into a new folder",
+                      fs::exists(base / "out 'dir'" / "dup dir" / "one") && !fs::exists(base / "PWNED"), un);
+                const auto unk = run("extract-archive", {{"archive", "a list.txt"}, {"into", "o"}});
+                check("recipes: extract-archive says so for a file it does not know",
+                      unk.find("does not know") != std::string::npos, unk);
+            }
             fs::remove_all(base);
         }
         // Quoting and validation, directly.
@@ -970,9 +1046,16 @@ int main() {
                 for (const auto& r : g->recipes) {
                     m::Values v = m::defaults(r);
                     for (const auto& p : r.params) if (!v.count(p.id) || v[p.id].empty()) v[p.id] = p.kind == m::ParamKind::Number ? "1" : "x";
-                    if (const auto sc = m::assemble(r, v, e); sc && !whats(*sc).empty()) { clean = false; bad = r.id + ": " + whats(*sc); }
+                    // s010: two recipes delete or stop things on purpose; Mage asks first.
+                    const std::map<std::string, std::string> meant = {
+                        {"delete-empty-folders", "find -delete"}, {"stop-process", "pkill"}};
+                    const auto sc = m::assemble(r, v, e);
+                    if (!sc) continue;
+                    const auto it = meant.find(r.id);
+                    const std::string want = it == meant.end() ? "" : it->second;
+                    if (whats(*sc) != want) { clean = false; bad = r.id + ": " + whats(*sc); }
                 }
-            check("run: no recipe trips a guardrail", clean, bad);
+            check("run: no recipe trips a guardrail, but the two that must (and they do)", clean, bad);
         }
 #endif
         check("run: exit words", m::exit_words(0, false, 0) == "Success (0)" &&

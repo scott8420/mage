@@ -228,6 +228,191 @@
       "template": "sort {{file}} | uniq -c | sort -rn | head -n {{top|int}}"
     },
     {
+      "id": "delete-lines",
+      "title": "Delete lines containing a word",
+      "intent": "Take out every line that contains some text. sed's /text/d program means: on a line that matches, delete it. Mage escapes your text so it is taken literally.",
+      "category": "text",
+      "tools": [
+        "sed"
+      ],
+      "params": [
+        {
+          "id": "file",
+          "kind": "file",
+          "label": "File to clean up",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "word",
+          "kind": "text",
+          "label": "Delete lines containing",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "in_place",
+          "kind": "bool",
+          "label": "Change the file itself (otherwise print the result)",
+          "default": "false",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "sed {{in_place?-i}} '/{{word|sedre}}/d' {{file}}"
+    },
+    {
+      "id": "compare-files",
+      "title": "Compare two files",
+      "intent": "Show what changed from one file to the other. diff -u marks removed lines with - and added ones with +. It exits 1 when the files differ: that is an answer, not an error.",
+      "category": "text",
+      "tools": [
+        "diff"
+      ],
+      "params": [
+        {
+          "id": "old",
+          "kind": "file",
+          "label": "The older file",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "new",
+          "kind": "file",
+          "label": "The newer file",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "blanks",
+          "kind": "bool",
+          "label": "Ignore changes in spaces and tabs",
+          "default": "false",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "diff -u {{blanks?-w}} -- {{old}} {{new}}"
+    },
+    {
+      "id": "only-in-first",
+      "title": "Lines in one file but not the other",
+      "intent": "Print the lines of the first file that never appear in the second, like names on one list missing from another. grep -F takes the lines as plain text, -x whole lines only, -v keeps the ones that do not match, -f reads them from a file.",
+      "category": "text",
+      "tools": [
+        "grep"
+      ],
+      "params": [
+        {
+          "id": "file",
+          "kind": "file",
+          "label": "Lines from this file",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "other",
+          "kind": "file",
+          "label": "That are not in this file",
+          "default": "",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "grep -Fxv -f {{other}} -- {{file}}"
+    },
+    {
+      "id": "column-values",
+      "title": "The different values in a column",
+      "intent": "List each value that appears in a column once, sorted. cut picks the column, sort -u sorts and drops repeats.",
+      "category": "text",
+      "tools": [
+        "cut",
+        "sort"
+      ],
+      "params": [
+        {
+          "id": "file",
+          "kind": "file",
+          "label": "File (CSV or similar)",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "column",
+          "kind": "number",
+          "label": "Column number",
+          "default": "1",
+          "help": "Counting from 1.",
+          "optional": false
+        },
+        {
+          "id": "separator",
+          "kind": "text",
+          "label": "Separator",
+          "default": ",",
+          "help": "The character between columns.",
+          "optional": false
+        }
+      ],
+      "template": "cut -d {{separator}} -f {{column|int}} -- {{file}} | sort -u"
+    },
+    {
+      "id": "json-value",
+      "title": "Pull a value out of JSON",
+      "intent": "Read a JSON file and print the part you ask for. jq takes a path: . is the whole thing, .name one field, .items[].id the id of every item. -r prints text without quotes.",
+      "category": "text",
+      "tools": [
+        "jq"
+      ],
+      "params": [
+        {
+          "id": "file",
+          "kind": "file",
+          "label": "JSON file",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "path",
+          "kind": "text",
+          "label": "Path in the JSON",
+          "default": ".",
+          "help": "Try . first to see the whole thing, nicely laid out.",
+          "optional": false
+        }
+      ],
+      "template": "jq -r {{path}} {{file}}"
+    },
+    {
+      "id": "count-words",
+      "title": "Count words, lines and characters",
+      "intent": "wc counts. The three numbers are lines, words and characters, then the file name.",
+      "category": "text",
+      "tools": [
+        "wc"
+      ],
+      "params": [
+        {
+          "id": "file",
+          "kind": "file",
+          "label": "File to count",
+          "default": "",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "wc -l -w -m -- {{file}}"
+    },
+    {
       "id": "find-by-name",
       "title": "Find files by name",
       "intent": "Search a folder and everything under it for files whose name matches a pattern. * means anything.",
@@ -308,6 +493,178 @@
       "template": "du -sh {{folder}}/* | sort -rh"
     },
     {
+      "id": "rename-many",
+      "title": "Rename many files at once",
+      "intent": "Give every file with one ending a new ending, and optionally a prefix: photo.jpeg becomes trip-photo.jpg. The loop takes each file in turn; ${f##*/} is the name without its folder, ${name%.ext} without its ending. mv -n never overwrites a file that is already there.",
+      "category": "files",
+      "tools": [
+        "mv"
+      ],
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder",
+          "default": ".",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "from",
+          "kind": "text",
+          "label": "Files ending in",
+          "default": "jpeg",
+          "help": "Without the dot.",
+          "optional": false
+        },
+        {
+          "id": "to",
+          "kind": "text",
+          "label": "New ending",
+          "default": "jpg",
+          "help": "Without the dot.",
+          "optional": false
+        },
+        {
+          "id": "prefix",
+          "kind": "text",
+          "label": "Put this in front of each name",
+          "default": "",
+          "help": "Leave empty for none.",
+          "optional": true
+        }
+      ],
+      "template": "from={{from}}\nto={{to}}\nprefix={{prefix}}\nfor f in {{folder}}/*.\"$from\"; do\n    [ -e \"$f\" ] || continue\n    dir=\"${f%/*}\"\n    name=\"${f##*/}\"\n    name=\"${name%.\"$from\"}\"\n    mv -n -v -- \"$f\" \"$dir/$prefix$name.$to\"\ndone"
+    },
+    {
+      "id": "changed-recently",
+      "title": "Files changed in the last few days",
+      "intent": "find -mtime -N keeps files modified less than N days ago; -printf writes the date first so sort -r puts the newest on top.",
+      "category": "files",
+      "tools": [
+        "find",
+        "sort"
+      ],
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Where to look",
+          "default": ".",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "days",
+          "kind": "number",
+          "label": "Changed in the last how many days",
+          "default": "7",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "find {{folder}} -type f -mtime -{{days|int}} -printf '%TY-%Tm-%Td %TH:%TM  %p\\n' | sort -r"
+    },
+    {
+      "id": "duplicates",
+      "title": "Find duplicate files",
+      "intent": "Find files with exactly the same contents, whatever their names. sha256sum gives each file a fingerprint; sort puts equal fingerprints together; uniq -w64 compares only the fingerprint and prints the groups that repeat.",
+      "category": "files",
+      "tools": [
+        "find",
+        "sha256sum",
+        "sort",
+        "uniq"
+      ],
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Where to look",
+          "default": ".",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "find {{folder}} -type f -exec sha256sum {} + | sort | uniq -w64 --all-repeated=separate"
+    },
+    {
+      "id": "sync-folder",
+      "title": "Copy a folder, only what changed",
+      "intent": "Make one folder a copy of another; a second run copies only new and changed files. rsync -a keeps dates and permissions, -v lists what it copies. Nothing is deleted on either side.",
+      "category": "files",
+      "tools": [
+        "rsync"
+      ],
+      "params": [
+        {
+          "id": "from",
+          "kind": "folder",
+          "label": "Copy from",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "to",
+          "kind": "folder",
+          "label": "Copy to",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "dry",
+          "kind": "bool",
+          "label": "Only show what would be copied",
+          "default": "true",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "rsync -a -v {{dry?--dry-run}} -- {{from}}/ {{to}}/"
+    },
+    {
+      "id": "delete-empty-folders",
+      "title": "Delete empty folders",
+      "intent": "Remove every folder under this one that has nothing in it. find -empty picks them, -print says each one, -delete removes it. Mage asks before it runs: deleting has no undo.",
+      "category": "files",
+      "tools": [
+        "find"
+      ],
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Where to look",
+          "default": ".",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "find {{folder}} -mindepth 1 -type d -empty -print -delete"
+    },
+    {
+      "id": "disk-space",
+      "title": "How full are the disks",
+      "intent": "df shows each disk's size, what is used and what is free. -h gives human sizes; the -x options hide the memory-only file systems. Give a folder to see only the disk it lives on.",
+      "category": "files",
+      "tools": [
+        "df"
+      ],
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Only the disk this folder is on",
+          "default": "",
+          "help": "Leave empty for every disk.",
+          "optional": true
+        }
+      ],
+      "template": "df -h -x tmpfs -x devtmpfs -x squashfs {{folder?$}}"
+    },
+    {
       "id": "archive-folder",
       "title": "Pack a folder into a .tar.gz",
       "intent": "Bundle a folder into one compressed file. tar: -c create, -z through gzip, -f this file.",
@@ -335,6 +692,111 @@
         }
       ],
       "template": "tar -czf {{archive}} {{folder}}"
+    },
+    {
+      "id": "extract-archive",
+      "title": "Unpack an archive",
+      "intent": "Open a .zip or a .tar archive (.tar.gz, .tar.xz, .tar.zst ...) into a folder. case picks the program by the file's ending; tar -x works out the compression itself.",
+      "category": "archives",
+      "tools": [
+        "tar",
+        "unzip"
+      ],
+      "params": [
+        {
+          "id": "archive",
+          "kind": "file",
+          "label": "Archive to unpack",
+          "default": "",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "into",
+          "kind": "folder",
+          "label": "Unpack into",
+          "default": ".",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "f={{archive}}\nmkdir -p -- {{into}}\ncase \"$f\" in\n    *.zip) unzip -n \"$f\" -d {{into}} ;;\n    *.tar|*.tar.*|*.tgz|*.tbz2|*.txz) tar -xf \"$f\" -C {{into}} ;;\n    *) echo \"Mage does not know this kind of archive: $f\" >&2; exit 1 ;;\nesac"
+    },
+    {
+      "id": "port-in-use",
+      "title": "What is using a port",
+      "intent": "Find the program listening on a network port. ss lists sockets: -l listening ones, -t TCP, -n numbers not names, -p the program (yours only, without root).",
+      "category": "network",
+      "tools": [
+        "ss"
+      ],
+      "params": [
+        {
+          "id": "port",
+          "kind": "number",
+          "label": "Port",
+          "default": "8080",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "ss -ltnp 'sport = :{{port|int}}'"
+    },
+    {
+      "id": "download-file",
+      "title": "Download a file",
+      "intent": "Fetch a file from the web. curl -L follows redirects, --fail stops on an error page instead of saving it, -C - picks up where a broken download stopped.",
+      "category": "network",
+      "tools": [
+        "curl"
+      ],
+      "params": [
+        {
+          "id": "url",
+          "kind": "text",
+          "label": "Web address",
+          "default": "https://",
+          "help": "",
+          "optional": false
+        },
+        {
+          "id": "save",
+          "kind": "save",
+          "label": "Save as",
+          "default": "download",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "curl -L --fail -C - -o {{save}} -- {{url}}"
+    },
+    {
+      "id": "stop-process",
+      "title": "Stop a program by name",
+      "intent": "Find running programs by name and ask them to stop. pgrep -a lists what matches first, so you see what is about to stop; pkill sends it the stop signal. Stop at once skips the program's clean-up. Mage asks before it runs.",
+      "category": "processes",
+      "tools": [
+        "pgrep"
+      ],
+      "params": [
+        {
+          "id": "name",
+          "kind": "text",
+          "label": "Program name",
+          "default": "",
+          "help": "Part of the name is enough, so be specific.",
+          "optional": false
+        },
+        {
+          "id": "force",
+          "kind": "bool",
+          "label": "Stop at once (SIGKILL)",
+          "default": "false",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "pgrep -a -- {{name}} || { echo \"Nothing by that name is running.\" >&2; exit 1; }\npkill {{force?-KILL}} -- {{name}}"
     },
     {
       "id": "video-to-mp3",
@@ -391,6 +853,46 @@
         }
       ],
       "template": "for f in {{folder}}/*.jpg; do\n    magick \"$f\" -resize {{percent|int}}% \"${f%.jpg}-small.jpg\"\ndone"
+    },
+    {
+      "id": "pdf-to-text",
+      "title": "Text out of a PDF",
+      "intent": "Pull the words out of a PDF to read, search or paste. pdftotext -layout keeps columns where they were; - as the last name means print it here.",
+      "category": "media",
+      "tools": [
+        "pdftotext"
+      ],
+      "params": [
+        {
+          "id": "pdf",
+          "kind": "file",
+          "label": "PDF file",
+          "default": "",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "pdftotext -layout {{pdf}} -"
+    },
+    {
+      "id": "strip-gps",
+      "title": "Remove the location from photos",
+      "intent": "Phones write where a photo was taken into the file. exiftool -gps:all= empties those fields in every JPEG and HEIC in the folder. It keeps each original next to it as name_original.",
+      "category": "media",
+      "tools": [
+        "exiftool"
+      ],
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder of photos",
+          "default": ".",
+          "help": "",
+          "optional": false
+        }
+      ],
+      "template": "exiftool -gps:all= -ext jpg -ext jpeg -ext heic {{folder}}"
     }
   ]
 }

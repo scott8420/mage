@@ -68,6 +68,13 @@ Values defaults(const Recipe& r);
 // nullopt + `error` naming the input when one is missing or invalid.
 std::optional<std::string> assemble(const Recipe& r, const Values& v, std::string& error);
 
+// s010: the Recipes list is grouped. Claude's plans and my recipes first,
+// then the catalog's categories in its order; unknown ones last.
+int         category_rank(const std::string& category);
+std::string category_title(const std::string& category);   // "Text", "Planned by Claude"
+// The recipes' indices in list order (stable within a category).
+std::vector<std::size_t> list_order(const Grimoire& g);
+
 // Quoting, exposed for the selftest.
 std::string shell_quote(const std::string& s);      // a safe bare word, or '...'
 std::string in_single_quotes(const std::string& s); // ' -> '\''

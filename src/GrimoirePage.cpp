@@ -85,10 +85,28 @@ GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, b
     left->append(*text_label("<b>Recipes</b>"));
     m_list.set_selection_mode(Gtk::SelectionMode::SINGLE);
     m_list.add_css_class("navigation-sidebar");
+    // s010: a heading over the first recipe of each category.
+    m_list.set_header_func([this](Gtk::ListBoxRow* row, Gtk::ListBoxRow* before) {
+        const auto cat_at = [this](Gtk::ListBoxRow* r) -> std::string {
+            if (!r || !m_g) return "\x01";
+            const auto i = static_cast<std::size_t>(r->get_index());
+            return i < m_order.size() ? m_g->recipes[m_order[i]].category : "\x01";
+        };
+        const std::string cat = cat_at(row);
+        if (before && cat_at(before) == cat) { row->unset_header(); return; }
+        auto h = Gtk::make_managed<Gtk::Label>(model::category_title(cat));
+        h->set_xalign(0.0f);
+        h->add_css_class("heading");
+        h->add_css_class("dim-label");
+        h->set_margin_top(before ? 12 : 4);
+        h->set_margin_bottom(2);
+        h->set_margin_start(8);
+        row->set_header(*h);
+    });
     m_list.signal_row_selected().connect([this](Gtk::ListBoxRow* row) {
         if (m_painting || !row || !m_g) return;
         const auto i = static_cast<std::size_t>(row->get_index());
-        if (i < m_g->recipes.size()) show_recipe(&m_g->recipes[i]);
+        if (i < m_order.size() && m_order[i] < m_g->recipes.size()) show_recipe(&m_g->recipes[m_order[i]]);
     });
     auto list_scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
     list_scroll->set_child(m_list);
@@ -195,19 +213,23 @@ void GrimoirePage::rebuild_list() {
     m_painting = true;
     while (auto* row = m_list.get_row_at_index(0)) m_list.remove(*row);
     m_painting = false;
+    m_order.clear();
     if (!m_g || m_g->recipes.empty()) { show_recipe(nullptr); return; }
-    for (const auto& r : m_g->recipes) {
+    m_order = model::list_order(*m_g);
+    for (const auto i : m_order) {
+        const auto& r = m_g->recipes[i];
         auto box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 2);
         box->set_margin_top(4);
         box->set_margin_bottom(4);
         box->append(*text_label("<b>" + esc(r.title) + "</b>"));
-        auto cat = Gtk::make_managed<Gtk::Label>(r.category == "planned" ? "planned by Claude, not kept yet"
-                                                 : r.category == "mine"  ? "my recipe"
-                                                                          : r.category);
-        cat->set_xalign(0.0f);
-        cat->add_css_class("dim-label");
-        cat->add_css_class("caption");
-        box->append(*cat);
+        std::string tools;
+        for (const auto& t : r.tools) tools += (tools.empty() ? "" : " \u00b7 ") + t;
+        auto sub = Gtk::make_managed<Gtk::Label>(r.category == "planned" ? "not kept yet" : tools);
+        sub->set_xalign(0.0f);
+        sub->set_ellipsize(Pango::EllipsizeMode::END);
+        sub->add_css_class("dim-label");
+        sub->add_css_class("caption");
+        box->append(*sub);
         m_list.append(*box);
     }
     m_list.select_row(*m_list.get_row_at_index(0));   // -> show_recipe
@@ -422,8 +444,8 @@ void GrimoirePage::set_plan_info(const std::string& id, const std::string& marku
 
 void GrimoirePage::select(const std::string& id) {
     if (!m_g) return;
-    for (std::size_t i = 0; i < m_g->recipes.size(); ++i)
-        if (m_g->recipes[i].id == id)
+    for (std::size_t i = 0; i < m_order.size(); ++i)
+        if (m_g->recipes[m_order[i]].id == id)
             if (auto* row = m_list.get_row_at_index(static_cast<int>(i))) {
                 m_list.select_row(*row);   // -> show_recipe
                 return;
