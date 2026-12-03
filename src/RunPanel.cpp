@@ -2,6 +2,8 @@
 #include "Log.hpp"
 #include "Runner.hpp"
 #include "ScriptView.hpp"
+#include "PipeView.hpp"
+#include "model/Concept.hpp"
 
 #include <gtkmm/alertdialog.h>
 #include <gtkmm/filedialog.h>
@@ -61,6 +63,8 @@ RunPanel::RunPanel(std::string_view name, Gtk::TextView& editor, ScriptView& col
       m_stop("shell.run.stop", "Stop"),
       m_status("shell.run.status"),
       m_history_toggle("shell.run.history_toggle", "History"),
+      m_flow_toggle("shell.run.flow_toggle", "Data flow"),
+      m_learn("shell.run.learn"),
       m_warning("shell.run.warning"),
       m_stack("shell.run.stack"),
       m_out_scroll("shell.run.out_scroll"),
@@ -84,6 +88,9 @@ RunPanel::RunPanel(std::string_view name, Gtk::TextView& editor, ScriptView& col
     m_stop.add_css_class("destructive-action");
     m_stop.add_css_class("stop");
     m_history_toggle.add_css_class("ghost");
+    m_flow_toggle.add_css_class("ghost");
+    m_flow_toggle.set_tooltip_text("Show what flows between the stages of the pipeline at the cursor: "
+                                   "Mage runs it in the sandbox one stage at a time");
     m_status.set_hexpand(true);
     m_status.set_xalign(1.0f);
     m_status.set_ellipsize(Pango::EllipsizeMode::END);
@@ -95,13 +102,20 @@ RunPanel::RunPanel(std::string_view name, Gtk::TextView& editor, ScriptView& col
     m_run_folder.signal_clicked().connect([this] { run_folder(); });
     m_stop.signal_clicked().connect([this] { stop(); });
     m_history_toggle.signal_toggled().connect([this] {
-        m_stack.set_visible_child(m_history_toggle.get_active() ? "history" : "output");
+        if (m_view_painting) return;
+        show_view(m_history_toggle.get_active() ? "history" : "output");
+    });
+    m_flow_toggle.signal_toggled().connect([this] {
+        if (m_view_painting) return;
+        if (m_flow_toggle.get_active()) data_flow();
+        else show_view("output");
     });
     m_bar.append(m_check);
     m_bar.append(m_run_sandbox);
     m_bar.append(m_run_folder);
     m_bar.append(m_stop);
     m_bar.append(m_status);
+    m_bar.append(m_flow_toggle);
     m_bar.append(m_history_toggle);
     append(m_bar);
 
@@ -148,15 +162,30 @@ RunPanel::RunPanel(std::string_view name, Gtk::TextView& editor, ScriptView& col
         const int i = row->get_index();
         if (i < 0 || static_cast<std::size_t>(i) >= m_history.size()) return;
         show_record(m_history[static_cast<std::size_t>(i)]);
-        m_history_toggle.set_active(false);
+        show_view("output");
     });
     m_hist_scroll.set_child(m_hist_list);
     m_hist_scroll.set_vexpand(true);
 
     m_stack.add(m_out_scroll, "output");
     m_stack.add(m_hist_scroll, "history");
+    // s007: the pipe visualizer.
+    m_flow = std::make_unique<PipeView>("shell.run.flow");
+    m_flow->on_concept = [this](const std::string& id) { if (on_concept) on_concept(id); };
+    m_stack.add(*m_flow, "flow");
     m_stack.set_vexpand(true);
     append(m_stack);
+
+    // s007: what the last run's end teaches, as links to the Concepts page.
+    m_learn.set_xalign(0.0f);
+    m_learn.set_wrap(true);
+    m_learn.set_visible(false);
+    m_learn.signal_activate_link().connect([this](const Glib::ustring& uri) {
+        const std::string u = uri;
+        if (u.rfind("concept:", 0) == 0 && on_concept) on_concept(u.substr(8));
+        return true;
+    }, false);
+    append(m_learn);
 
     m_colour.on_recolored = [this] { sync_warning(); };
     sync_buttons();
@@ -164,6 +193,7 @@ RunPanel::RunPanel(std::string_view name, Gtk::TextView& editor, ScriptView& col
 
 RunPanel::~RunPanel() {
     m_colour.on_recolored = nullptr;
+    m_flow.reset();
     m_runner.reset();   // ends a run in flight; no callbacks after this
     if (!m_tmp.empty()) ::unlink(m_tmp.c_str());
 }
@@ -301,7 +331,9 @@ void RunPanel::go(Mode mode, const std::string& dir) {
     buf->set_text("");
     m_shown = 0;
     m_cut_noted = false;
-    m_history_toggle.set_active(false);
+    show_view("output");
+    m_ran_script = text;
+    set_learn({});
 
     if (mode == Mode::Sandbox) {
         std::string why;
@@ -400,6 +432,15 @@ void RunPanel::finish(const RunEnd& end) {
     write((ok ? "✔ " : "✖ ") + words + "  ·  " + seconds(end.ms) + "\n", ok ? "ok" : "bad");
     m_status.set_text(words + " · " + seconds(end.ms));
 
+    // s007: what this end teaches, and a clean run counts toward mastery.
+    if (end.failed.empty() && !end.stopped) {
+        std::string err;
+        // stderr is not kept apart in the record; the words bash uses are enough
+        err = m_rec.output;
+        set_learn(model::concepts_for_end(end.exit_code, end.signaled, ok ? std::string() : err));
+        if (ok && m_mode != Mode::Check && on_ran_clean) on_ran_clean(m_ran_script);
+    }
+
     m_rec.output += "\n" + words + "\n";
     model::history_add(m_history, std::move(m_rec));
     if (!m_history_file.empty() && !model::save_history(m_history_file, m_history))
@@ -439,6 +480,41 @@ void RunPanel::show_record(const model::RunRecord& r) {
     write(kind + " of “" + r.title + "”, " + when_words(r.when) + " (from the history; stdout and "
            "stderr are not told apart here).\n", "note");
     write(r.output, nullptr);
+}
+
+// ── s007: the teaching layer ─────────────────────────────────────────────────
+void RunPanel::show_view(const char* which) {
+    const std::string w = which;
+    m_view_painting = true;
+    m_history_toggle.set_active(w == "history");
+    m_flow_toggle.set_active(w == "flow");
+    m_view_painting = false;
+    if (w != "flow" && m_flow) m_flow->stop();
+    m_stack.set_visible_child(w);
+    sync_teaching();   // the "what happened" links belong to the output
+}
+
+void RunPanel::data_flow() {
+    show_view("flow");
+    if (on_wants_room) on_wants_room();
+    if (m_sandbox_dir.empty()) return;
+    m_flow->show(m_editor.get_buffer()->get_text(true), m_colour.cursor_byte(), m_sandbox_dir);
+}
+
+void RunPanel::set_learn(const std::vector<std::string>& ids) {
+    m_learn_ids = ids;
+    sync_teaching();
+}
+
+void RunPanel::sync_teaching() {
+    const bool teach = !teaching || teaching();
+    std::string m;
+    for (const auto& id : m_learn_ids)
+        if (const auto* c = model::find_concept(id))
+            m += std::string(m.empty() ? "" : "  ·  ") + "<a href=\"concept:" + id + "\" title=\"" +
+                 esc(c->line) + "\">" + esc(c->title) + "</a>";
+    m_learn.set_markup(m.empty() ? "" : "<span alpha=\"70%\">What happened here:</span>  " + m);
+    m_learn.set_visible(teach && !m.empty() && m_stack.get_visible_child_name() == "output");
 }
 
 }  // namespace mage

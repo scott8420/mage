@@ -42,6 +42,14 @@ public:
     const std::vector<model::Danger>& dangers() const { return m_dangers; }
     std::function<void()> on_recolored;   // after each recolor
 
+    // s007 -- the teaching layer.
+    const std::string& text() const { return m_text; }
+    const std::vector<model::Run>& runs() const { return m_runs; }
+    std::size_t cursor_byte() const;            // the insert mark, as a byte offset into text()
+    std::function<bool()> teaching;             // false: no hovers (Just do it)
+    std::function<bool(const std::string&)> known;   // a concept the person knows
+    std::function<void()> on_parsed;            // after each recolor, for the concept bar
+
 private:
     void queue_recolor();
     void apply_spotlight();

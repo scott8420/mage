@@ -13,6 +13,9 @@
 <gresources>
   <gresource prefix="/io/github/scott8420/Mage/icons/scalable/apps">
     <file preprocess="xml-stripblanks" alias="mage-logo-symbolic.svg">icons/scalable/apps/mage-logo-symbolic.svg</file>
+    <!-- s007: the colourful app icon (the same file the desktop install uses),
+         so the About window and the window icon have it without an install. -->
+    <file preprocess="xml-stripblanks" alias="io.github.scott8420.Mage.svg">../data/io.github.scott8420.Mage.svg</file>
   </gresource>
   <!-- s002: the curated catalog of console apps (model/Catalog.hpp). Read with
        g_resources_lookup_data at startup; the selftest reads the same file. -->

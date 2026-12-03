@@ -199,11 +199,39 @@ void Shell::build_document_page() {  // zone: welcome | editor
     m_doc_view.set_wrap_mode(Gtk::WrapMode::NONE);   // a script's lines are its structure
     m_script = std::make_unique<ScriptView>("shell.doc.legend", m_doc_view, &m_inventory, look::enabled());
     m_editor_box.append(m_script->legend());
+    // s007: Teach / Just do it for this script, and the ideas it uses.
+    m_doc_teach = std::make_unique<TeachBar>("shell.doc.teach");
+    m_doc_teach->set_margin_start(12);
+    m_doc_teach->set_margin_end(12);
+    m_doc_teach->set_margin_bottom(4);
+    m_doc_teach->on_mode = [this](bool teach) {
+        m_mastery.set_teach(doc_task(), teach);
+        m_doc_revealed.clear();
+        save_mastery();
+    };
+    m_doc_teach->on_explain = [this] { m_doc_revealed = doc_task(); sync_doc_teaching(); };
+    m_doc_teach->on_concept = [this](const std::string& id) { show_concept(id); };
+    m_editor_box.append(*m_doc_teach);
+    m_script->teaching = [this] { return m_mastery.teach(doc_task()) || m_doc_revealed == doc_task(); };
+    m_script->known = [this](const std::string& id) { return m_mastery.known(id); };
+    m_script->on_parsed = [this] { sync_doc_teaching(); };
 
     // s005 -- milestone 4: the run panel under the editor, on a divider the
     // reader can drag (docs/run-panel.md).
     m_run = std::make_unique<RunPanel>("shell.run", m_doc_view, *m_script);
     m_run->title = [this] { return core::doc_display_name(m_doc); };
+    m_run->teaching = [this] { return m_mastery.teach(doc_task()) || m_doc_revealed == doc_task(); };
+    m_run->on_concept = [this](const std::string& id) { show_concept(id); };
+    m_run->on_wants_room = [this] {
+        // The stage boxes need ~260 px; give them that, keep a few script lines.
+        const int h = m_doc_paned.get_height();
+        if (h > 0 && h - m_doc_paned.get_position() < 420) m_doc_paned.set_position(std::max(120, h - 420));
+    };
+    m_run->on_ran_clean = [this](const std::string& script) {
+        // A clean run of a script counts once for each idea it uses.
+        m_mastery.ran_clean(model::concepts_in(script, model::LexParser().parse(script)));
+        save_mastery();
+    };
     m_run->set_paths((std::filesystem::path(Glib::get_user_cache_dir()) / "mage" / "sandbox").string(),
                      (std::filesystem::path(Glib::get_user_data_dir()) / "mage" / "history.json").string());
     m_doc_paned.set_start_child(m_doc_scroll);
@@ -226,6 +254,10 @@ void Shell::build_pages() {  // zone: the pattern pages
     // Page 0 (s002, milestone 1) -- the Inventory: Mage's first own surface,
     // first so Mage opens on it. The Cairn demo pages follow until they go.
     build_inventory_page();
+
+    // s007 -- milestone 6: mastery first (the other pages read it), then the
+    // Concepts page.
+    build_concepts_page();
 
     // s004 -- milestone 3: the recipes, between the tools and the script.
     build_grimoire_page();
@@ -442,7 +474,69 @@ void Shell::build_grimoire_page() {  // zone: the Recipes page
     m_grimoire.on_keep   = [this](const std::string& id) { on_keep_recipe(id); };
     m_grimoire.on_forget = [this](const std::string& id) { on_forget_recipe(id); };
     m_grimoire.set_grimoire(&m_grimoire_data);
+    // s007: Teach / Just do it per recipe, and the links to the lessons.
+    m_grimoire.teaching = [this](const std::string& task) { return m_mastery.teach(task); };
+    m_grimoire.on_teach = [this](const std::string& task, bool teach) {
+        m_mastery.set_teach(task, teach);
+        save_mastery();
+    };
+    m_grimoire.on_concept = [this](const std::string& id) { show_concept(id); };
+    m_grimoire.set_mastery(&m_mastery);
     m_stack.add(m_grimoire, "grimoire", "Recipes");
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// s007 -- milestone 6: the teaching layer (docs/teaching-layer.md). The
+// Concepts page, and the mastery every page reads: which ideas the person
+// knows, and which tasks are in Just do it.
+// ─────────────────────────────────────────────────────────────────────────────
+void Shell::build_concepts_page() {  // zone: the Concepts page
+    m_mastery_file = (std::filesystem::path(Glib::get_user_data_dir()) / "mage" / "mastery.json").string();
+    m_mastery = model::load_mastery(m_mastery_file);
+    m_concepts = std::make_unique<ConceptsPage>("shell.concepts.page");
+    m_concepts->set_mastery(&m_mastery);
+    m_concepts->on_seen = [this](const std::string& id) {
+        const bool before = m_mastery.concepts.count(id) && m_mastery.concepts.at(id).seen;
+        m_mastery.saw(id);
+        if (!before) save_mastery();
+    };
+    m_concepts->on_say = [this](const std::string& id, int said) {
+        m_mastery.say(id, said);
+        save_mastery();
+    };
+    m_concepts->on_try = [this](const std::string& text) { on_open_script(text); };
+    m_stack.add(*m_concepts, "concepts", "Concepts");
+}
+
+void Shell::show_concept(const std::string& id) {  // handler
+    if (!m_concepts) return;
+    m_stack.set_visible_child("concepts");
+    m_concepts->show(id);
+}
+
+void Shell::save_mastery() {  // helper
+    if (!m_mastery_file.empty() && !model::save_mastery(m_mastery_file, m_mastery))
+        if (auto lg = log::get(log::Area::Io)) lg->warn("mastery: could not save '{}'", m_mastery_file);
+    if (m_concepts) m_concepts->refresh();
+    m_grimoire.sync_teaching();
+    sync_doc_teaching();
+    if (m_run) m_run->sync_teaching();
+}
+
+std::string Shell::doc_task() const {  // helper
+    return "file:" + m_doc.path;
+}
+
+void Shell::sync_doc_teaching() {  // helper
+    if (!m_doc_teach || !m_script) return;
+    const std::string task = doc_task();
+    const bool teach = m_mastery.teach(task);
+    if (!m_doc_revealed.empty() && m_doc_revealed != task) m_doc_revealed.clear();   // another script now
+    m_script->legend().set_visible(teach || m_doc_revealed == task);   // the colour key teaches too
+    m_doc_teach->set(teach, m_doc_revealed == task,
+                     model::concepts_in(m_script->text(), m_script->runs()),
+                     [this](const std::string& id) { return m_mastery.known(id); });
+    if (m_run) m_run->sync_teaching();
 }
 
 }  // namespace mage

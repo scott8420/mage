@@ -1,4 +1,6 @@
 #include "Shell.hpp"
+#include "Look.hpp"
+#include <glibmm/miscutils.h>
 #include <gtkmm/alertdialog.h>
 #include <gtkmm/dropdown.h>
 #include <gtkmm/passwordentry.h>
@@ -143,7 +145,23 @@ void Shell::on_about() {  // handler: open the About window (dialog-lifetime exe
     // Lazily build once, then re-present. Hide-on-close singleton (CANON:
     // "Lifetime shape is design") -- the X hides it, so one instance lives for
     // the session and its named children never re-register.
-    if (!m_about) m_about = std::make_unique<AboutWindow>(*this);
+    if (!m_about)
+        m_about = std::make_unique<AboutWindow>(*this, [this] {
+            // s006b: the System tab -- what a bug report needs.
+            const auto c = m_inventory.counts();
+            std::string t = "Distro: " + m_inventory.distro.name() + "\n";
+            t += "Look: " + std::string(look::enabled() ? "on" : "off (MAGE_LOOK=0)") + "\n";
+            t += "Console apps: " + std::to_string(c.ready) + " ready, " + std::to_string(c.missing) +
+                 " not installed, " + std::to_string(c.unavailable) + " not offered, " +
+                 std::to_string(c.uncatalogued) + " not in the catalog\n";
+            t += "Recipes: " + std::to_string(m_grimoire_data.recipes.size()) + "\n";
+            t += "Planner model: " + m_plan_model + " (key: " + (m_key_source.empty() ? "none" : m_key_source) + ")\n";
+            t += "Run history: " + (std::filesystem::path(Glib::get_user_data_dir()) / "mage" / "history.json").string() + "\n";
+            t += "My recipes: " + m_my_recipes_file + "\n";
+            t += "Sandbox: " + (std::filesystem::path(Glib::get_user_cache_dir()) / "mage" / "sandbox").string() + "\n";
+            return t;
+        });
+    m_about->refresh();
     m_about->present();
 }
 
@@ -339,6 +357,7 @@ void Shell::on_api_key(const std::string& note) {  // handler
     w.set_modal(true);
     w.set_default_size(520, -1);
     w.set_name("shell.api_key");
+    if (look::enabled()) { w.add_css_class("look"); w.add_css_class("tint-amber"); }   // the Recipes page's tint
     auto box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 10);
     box->set_margin(18);
     const auto line = [&](const std::string& markup, const char* css = nullptr) {

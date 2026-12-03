@@ -1,36 +1,41 @@
 #pragma once
+#include <gtkmm/label.h>
 #include <gtkmm/window.h>
 
+#include <functional>
+#include <string>
+
 // ─────────────────────────────────────────────────────────────────────────────
-// AboutWindow -- the DIALOG-LIFETIME exemplar (a stone the README backlog named:
-// "hide-on-close vs transient dialog lifetime"). It carries two paradigms at
-// once so a single running window exercises both:
+// AboutWindow -- About Mage (s006b: a real one). Three tabs:
 //
-//   1. Custom window, NOT Gtk::AboutDialog. That stock dialog is DEPRECATED in
-//      GTK4 -- a custom Gtk::Window is the forward path, and it's what you'd
-//      reach for anyway the moment the About box wants app-specific styling.
+//   About    what Mage is, the version, the project link, the licence
+//   Credits  who made it; every library it is built on, with the version it
+//            runs with and its licence; what it talks to at run time
+//   System   the facts a bug report needs (versions, distro, paths), with Copy
 //
-//   2. Hide-on-close SINGLETON lifetime (CANON: "Lifetime shape is design").
-//      Shell holds one, built once and re-presented; the X hides it, it never
-//      destructs mid-session, so its named children never re-register -- no
-//      self-rebuild registry collision, no leak. This is the born-modern shape;
-//      the older heap-allocated self-deleting dialog is the legacy-rescue shape,
-//      not the default.
+// The words and the credit list are data in core/About (the selftest checks
+// every linked library is credited); this class only lays them out.
 //
-// The hero logo is a symbolic icon resolved from the compiled-in gresource
-// bundle (the RESOURCE-PIPELINE paradigm -- App::on_activate registers it), so
-// the window also exercises resource resolution + theme recolour.
-//
-// It is deliberately minimal: this is a paradigm seed, not a product About box,
-// so there's no branded chrome (credits, licence, links) -- just enough to prove
-// the lifetime and the resource icon. See docs/resources-and-dialog-lifetime.md.
+// Still the DIALOG-LIFETIME stone: a custom Gtk::Window (Gtk::AboutDialog is
+// deprecated in GTK4), a hide-on-close singleton Shell builds once and
+// re-presents. refresh() re-reads the System tab each time it opens.
+// See docs/resources-and-dialog-lifetime.md.
 // ─────────────────────────────────────────────────────────────────────────────
 namespace mage {
 
+
 class AboutWindow : public Gtk::Window {
 public:
-    explicit AboutWindow(Gtk::Window& parent);
+    // `system_report`: Shell's facts (distro, inventory, paths), one per line.
+    AboutWindow(Gtk::Window& parent, std::function<std::string()> system_report);
     ~AboutWindow() override;
+
+    void refresh();   // the System tab, now
+
+private:
+    std::function<std::string()> m_report;
+    std::string                  m_text;     // what Copy copies
+    Gtk::Label*                  m_system = nullptr;
 };
 
 }  // namespace mage

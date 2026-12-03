@@ -1,4 +1,5 @@
 #include "ScriptView.hpp"
+#include "model/Concept.hpp"
 #include "Log.hpp"
 #include "model/Inventory.hpp"
 
@@ -137,6 +138,13 @@ void ScriptView::recolor() {
                        buf->get_iter_at_offset(char_of_byte[d.end]));
     if (buf->get_modified() != was_modified) buf->set_modified(was_modified);
     if (on_recolored) on_recolored();
+    if (on_parsed) on_parsed();
+}
+
+std::size_t ScriptView::cursor_byte() const {
+    const int ch = m_view.get_buffer()->get_insert()->get_iter().get_offset();
+    if (ch < 0 || static_cast<std::size_t>(ch) >= m_byte_of_char.size()) return m_text.size();
+    return static_cast<std::size_t>(m_byte_of_char[static_cast<std::size_t>(ch)]);
 }
 
 void ScriptView::apply_spotlight() {
@@ -167,9 +175,22 @@ bool ScriptView::on_query_tooltip(int x, int y, bool keyboard, const Glib::RefPt
     const auto at = static_cast<std::size_t>(m_byte_of_char[static_cast<std::size_t>(ch)]);
     const auto* run = model::run_at(m_runs, at);
     if (!run) return false;
-    std::string text = model::explain(*run, m_text, m_inv);
+    // s007: in Just do it, only a guardrail still speaks up.
+    const bool teach = !teaching || teaching();
+    std::string text;
+    if (teach) {
+        text = model::explain(*run, m_text, m_inv);
+        // The ideas behind this piece, unless the person knows them already.
+        for (const auto& id : model::concepts_for(*run, m_text)) {
+            if (known && known(id)) continue;
+            if (const auto* c = model::find_concept(id)) text += "\n\nIdea: " + c->title + " -- " + c->line;
+            break;   // the most specific one; the bar above links them all
+        }
+    }
     for (const auto& d : m_dangers)
-        if (at >= d.begin && at < d.end) text = "⚠ Careful: " + d.what + " " + d.why + ".\n\n" + text;
+        if (at >= d.begin && at < d.end)
+            text = "⚠ Careful: " + d.what + " " + d.why + "." + (text.empty() ? "" : "\n\n" + text);
+    if (text.empty()) return false;
     tip->set_text(text);
     return true;
 }

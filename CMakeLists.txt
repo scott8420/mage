@@ -42,6 +42,8 @@ add_library(mage_core STATIC
     # The LOOK stone's GTK-free half (s002b wired it in): page states, the
     # tints, the sidebar as data. docs/the-look.md.
     src/core/Look.cpp
+    # s006b: what the About window says (credits, licences), as data.
+    src/core/About.cpp
     # ── Mage's own model (s002+). GTK-free like core/, new code lands here. ──
     # The CATALOG + INVENTORY (milestone 1): the curated tool list parsed from
     # resources/catalog/catalog.json, crossed with $PATH and the distro through
@@ -58,11 +60,13 @@ add_library(mage_core STATIC
     # The RUN PANEL's GTK-free half (milestone 4, s005): guardrails, exit
     # status in words, run history, the sandbox folder. docs/run-panel.md.
     src/model/Run.cpp
+    src/model/Concept.cpp
     # The PLANNER's GTK-free half (milestone 5, s006): the plan's JSON schema,
     # the request, and plan -> recipe, checked. docs/claude-planner.md.
     src/model/Plan.cpp
 )
 target_include_directories(mage_core PUBLIC include)
+target_compile_definitions(mage_core PRIVATE MAGE_VERSION="${PROJECT_VERSION}")
 # Vendored nlohmann/json (header-only, MIT), PRIVATE -- an implementation detail
 # of the pump, no consumer inherits the include (CANON: surprise-free build).
 target_include_directories(mage_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
@@ -75,7 +79,8 @@ target_link_libraries(mage_selftest PRIVATE mage_core)
 target_compile_definitions(mage_selftest PRIVATE
     MAGE_CATALOG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/catalog.json"
     MAGE_LOOK_CSS="${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css"
-    MAGE_RECIPES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/recipes/recipes.json")
+    MAGE_RECIPES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/recipes/recipes.json"
+    MAGE_CMAKELISTS="${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt")
 
 # ── App resources (gresource) -- the RESOURCE-PIPELINE paradigm ────────────────
 # glib-compile-resources embeds resources/mage.gresource.xml into a C source;
@@ -90,6 +95,7 @@ set(MAGE_GRESOURCE_XML "${CMAKE_CURRENT_SOURCE_DIR}/resources/mage.gresource.xml
 set(MAGE_RESOURCES_C   "${CMAKE_CURRENT_BINARY_DIR}/mage-resources.c")
 file(GLOB MAGE_RESOURCE_FILES
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/scalable/apps/*.svg"
+     "${CMAKE_CURRENT_SOURCE_DIR}/data/io.github.scott8420.Mage.svg"
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/*.json"
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css"
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/recipes/*.json")
@@ -144,6 +150,11 @@ add_executable(mage
     # s006: the planner service (Messages API over libsoup 3) and the keyring
     # (libsecret). docs/claude-planner.md.
     src/Planner.cpp
+    # s007: the teaching layer -- the Concepts page, the Teach / Just do it
+    # bar and the pipe visualizer. docs/teaching-layer.md.
+    src/ConceptsPage.cpp
+    src/TeachBar.cpp
+    src/PipeView.cpp
 )
 target_include_directories(mage PRIVATE include ${GTKMM_INCLUDE_DIRS} ${SOUP_INCLUDE_DIRS} ${SECRET_INCLUDE_DIRS})
 target_link_libraries(mage     PRIVATE ${GTKMM_LIBRARIES} ${SOUP_LIBRARIES} ${SECRET_LIBRARIES} mage_core spdlog::spdlog)

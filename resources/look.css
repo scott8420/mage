@@ -95,6 +95,12 @@ window.look .card-sub { font-size: 0.88em; color: rgba(244,241,251,0.65); }
 window.look .dot { min-width: 12px; min-height: 12px; border-radius: 9999px; background-color: #94a3b8; }
 window.look .detail { background-color: rgba(0,0,0,0.18); border-radius: 14px; padding: 10px 14px; }
 window.look .dim { color: rgba(244,241,251,0.60); }
+/* s007: concept links (the teach bar, the run output, the lessons): light
+   on the tinted ground instead of GTK's default blue / visited purple. */
+window.look label > link, window.look label > link:visited {
+  color: rgba(244,241,251,0.95); text-decoration-line: underline; text-decoration-color: rgba(244,241,251,0.35);
+}
+window.look label > link:hover { color: #ffffff; text-decoration-color: #ffffff; }
 window.look .status-chip {
   border-radius: 9999px; padding: 2px 10px; font-size: 0.8em; font-weight: 700;
   background-color: rgba(255,255,255,0.10);

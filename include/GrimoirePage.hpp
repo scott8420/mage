@@ -11,6 +11,8 @@
 #include "widgets/Widgets.hpp"
 #include "model/Inventory.hpp"
 #include "model/Recipe.hpp"
+#include "model/Concept.hpp"
+#include "TeachBar.hpp"
 
 #include <functional>
 #include <map>
@@ -44,18 +46,32 @@ public:
     void set_plan_info(const std::string& id, const std::string& markup);   // shown with that recipe
     void select(const std::string& id);
 
+    // s007 -- the teaching layer. Teach / Just do it is per recipe
+    // ("recipe:<id>"); the Shell keeps it with the mastery.
+    std::function<bool(const std::string& task)>            teaching;
+    std::function<void(const std::string& task, bool teach)> on_teach;
+    std::function<void(const std::string& id)>              on_concept;
+    void set_mastery(const model::Mastery* m);   // kept by pointer
+    void sync_teaching();                         // mode or mastery changed
+
 private:
     void rebuild_list();
     void show_recipe(const model::Recipe* r);
     void build_form();
     void reassemble();
     void pick_path(const model::Param& p, Gtk::Entry* entry);
+    std::string task() const;
+    bool explaining() const;   // Teach, or "Explain this" pressed for this recipe
 
     const model::Grimoire*  m_g = nullptr;
     const model::Inventory* m_inv = nullptr;
     const model::Recipe*    m_recipe = nullptr;
     model::Values           m_values;
     std::string             m_script;   // the last good assembly ("" = none)
+    std::string             m_shown;    // what the preview shows (inputs filled or not)
+    const model::Mastery*   m_mastery = nullptr;
+    bool                    m_revealed = false;     // "Explain this", this recipe only
+    bool                    m_show_known = false;   // unfold the pieces you know
     bool                    m_painting = false;
 
     widgets::Entry          m_ask;
@@ -73,6 +89,8 @@ private:
     widgets::Box            m_form;
     widgets::Label          m_error;
     widgets::TextView       m_preview;
+    TeachBar                m_teach_bar;        // s007
+    Gtk::Label*             m_explain_head = nullptr;
     widgets::Label          m_explain;
     widgets::Button         m_open;
     std::unique_ptr<ScriptView> m_colour;

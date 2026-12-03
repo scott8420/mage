@@ -10,6 +10,9 @@
 #include "RunPanel.hpp"     // s005: Check / Run under the editor
 #include "Planner.hpp"      // s006: asking Claude for a plan
 #include "model/Plan.hpp"
+#include "model/Concept.hpp"   // s007: the teaching layer
+#include "ConceptsPage.hpp"
+#include "TeachBar.hpp"
 #include "GrimoirePage.hpp"  // s004: recipes + wizard
 #include "model/Recipe.hpp"
 #include "model/Catalog.hpp"
@@ -145,6 +148,11 @@ private:
     bool focus_is_text() const;                   // category: helper: the keyboard is in a text box (its own Ctrl+Z)
     void build_inventory_page();                  // category: zone: s002 -- load the catalog, the Inventory page
     void rescan_inventory();                      // category: helper: $PATH + distro -> m_inventory -> the page
+    void build_concepts_page();                   // category: zone: s007 -- the Concepts page, mastery
+    void show_concept(const std::string& id);     // category: handler: s007 -- a concept link anywhere
+    void save_mastery();                          // category: helper: s007 -- mastery to disk, repaint
+    void sync_doc_teaching();                     // category: helper: s007 -- the Script page's teach bar
+    std::string doc_task() const;                 // category: helper: s007 -- "file:<path>" / "file:"
     void build_grimoire_page();                   // category: zone: s004 -- load the recipes, the Recipes page
 
     // Titlebar: brand logo (start) + hamburger (end).
@@ -228,6 +236,13 @@ private:
     std::string               m_plan_model;
     std::string               m_plan_settings_file, m_my_recipes_file;
     std::unique_ptr<Gtk::Window> m_key_window;
+    // s007 -- milestone 6: the teaching layer. Mastery is loaded before the
+    // pages that read it (build_concepts_page runs first).
+    model::Mastery                m_mastery;
+    std::string                   m_mastery_file;
+    std::unique_ptr<ConceptsPage> m_concepts;
+    std::unique_ptr<TeachBar>     m_doc_teach;
+    std::string                   m_doc_revealed;   // the doc task "Explain this" was pressed for
 };
 
 }  // namespace mage

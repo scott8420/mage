@@ -32,6 +32,7 @@ namespace mage {
 class Runner;
 struct RunEnd;
 class ScriptView;
+class PipeView;
 
 class RunPanel : public widgets::Box {
 public:
@@ -41,6 +42,17 @@ public:
     ~RunPanel() override;
 
     std::function<std::string()> title;   // the document's name, for the history
+
+    // s007 -- the teaching layer. After a run, the concepts its end teaches
+    // (exit 127 -> commands ...) are linked under the output while
+    // teaching() says so; a clean run tells the Shell which script ran, so
+    // mastery can count it. Data flow shows the pipeline at the cursor.
+    std::function<bool()>                        teaching;
+    std::function<void(const std::string& id)>   on_concept;
+    std::function<void(const std::string& script)> on_ran_clean;
+    std::function<void()> on_wants_room;   // Data flow opened: the boxes need height
+    void data_flow();
+    void sync_teaching();   // the Shell's mode changed
 
     void check();
     void run_sandbox();
@@ -62,6 +74,8 @@ private:
     void sync_warning();
     void rebuild_history();
     void show_record(const model::RunRecord& r);
+    void show_view(const char* which);   // "output", "history", "flow"
+    void set_learn(const std::vector<std::string>& ids);
     std::string line_of(std::size_t byte) const;
 
     Gtk::TextView&           m_editor;
@@ -81,12 +95,18 @@ private:
     widgets::Button          m_check, m_run_sandbox, m_run_folder, m_stop;
     widgets::Label           m_status;
     widgets::ToggleButton    m_history_toggle;
+    widgets::ToggleButton    m_flow_toggle;     // s007
+    widgets::Label           m_learn;           // s007: concept links after a run
+    std::vector<std::string> m_learn_ids;
+    std::string              m_ran_script;      // the text of the run in flight
+    bool                     m_view_painting = false;
     widgets::Label           m_warning;
     widgets::Stack           m_stack;
     widgets::ScrolledWindow  m_out_scroll;
     widgets::TextView        m_out;
     widgets::ScrolledWindow  m_hist_scroll;
     widgets::ListBox         m_hist_list;
+    std::unique_ptr<PipeView> m_flow;
     Glib::RefPtr<Gtk::TextTag> m_tag_err, m_tag_note, m_tag_ok, m_tag_bad;
 };
 

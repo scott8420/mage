@@ -99,6 +99,9 @@ Shell& App::ensure_shell() {
         auto icons = Gtk::IconTheme::get_for_display(display);
         icons->add_resource_path("/io/github/scott8420/Mage/icons");
     }
+    // s007: the colourful icon is in the bundle too, so the window icon shows
+    // even from a build tree with nothing installed.
+    Gtk::Window::set_default_icon_name("io.github.scott8420.Mage");
     look::install();   // a no-op with the look off (MAGE_LOOK=0)
 
     m_shell = new Shell();       // lifetime owned by the application

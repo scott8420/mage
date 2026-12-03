@@ -47,6 +47,7 @@ GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, b
       m_form("shell.grimoire.form", Gtk::Orientation::VERTICAL, 6),
       m_error("shell.grimoire.error"),
       m_preview("shell.grimoire.preview"),
+      m_teach_bar("shell.grimoire.teach"),
       m_explain("shell.grimoire.explain"),
       m_open("shell.grimoire.open", "Open as script") {
     set_hexpand(true);
@@ -108,6 +109,15 @@ GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, b
     m_intent.add_css_class("hero-sub");
     m_right.append(m_intent);
     m_right.append(m_needs);
+    // s007: Teach / Just do it for this recipe, and the ideas it uses.
+    m_teach_bar.on_mode = [this](bool teach) {
+        if (on_teach && m_recipe) on_teach(task(), teach);
+        m_revealed = false;
+        sync_teaching();
+    };
+    m_teach_bar.on_explain = [this] { m_revealed = true; sync_teaching(); };
+    m_teach_bar.on_concept = [this](const std::string& id) { if (on_concept) on_concept(id); };
+    m_right.append(m_teach_bar);
     // s006: for a planned recipe, Claude's word on it and what to watch for.
     m_plan_info.set_xalign(0.0f);
     m_plan_info.set_wrap(true);
@@ -133,13 +143,20 @@ GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, b
     m_preview.set_right_margin(10);
     m_preview.add_css_class("detail");
     m_colour = std::make_unique<ScriptView>("shell.grimoire.legend", m_preview, m_inv, dark);
+    m_colour->teaching = [this] { return explaining(); };
+    m_colour->known = [this](const std::string& id) { return m_mastery && m_mastery->known(id); };
     m_right.append(m_preview);
 
-    m_right.append(*text_label("<b>Piece by piece</b>"));
+    m_explain_head = text_label("<b>Piece by piece</b>");
+    m_right.append(*m_explain_head);
     m_explain.set_xalign(0.0f);
     m_explain.set_wrap(true);
     m_explain.set_selectable(true);
     m_explain.set_focusable(false);
+    m_explain.signal_activate_link().connect([this](const Glib::ustring& uri) {
+        if (uri == "mage:show-known") { m_show_known = !m_show_known; sync_teaching(); }
+        return true;
+    }, false);
     m_right.append(m_explain);
 
     m_open.add_css_class("suggested-action");
@@ -197,6 +214,7 @@ void GrimoirePage::rebuild_list() {
 }
 
 void GrimoirePage::show_recipe(const model::Recipe* r) {
+    if (r != m_recipe) { m_revealed = false; m_show_known = false; }
     m_recipe = r;
     m_right.set_visible(r != nullptr);
     if (!r) return;
@@ -340,10 +358,47 @@ void GrimoirePage::reassemble() {
     m_preview.get_buffer()->set_text(shown);
     m_preview.set_opacity(script ? 1.0 : 0.6);
 
-    std::string lines;
+    m_shown = shown;
+    sync_teaching();
+}
+
+// ── s007: the teaching layer ─────────────────────────────────────────────────
+std::string GrimoirePage::task() const { return m_recipe ? "recipe:" + m_recipe->id : ""; }
+
+bool GrimoirePage::explaining() const {
+    return m_revealed || !teaching || !m_recipe || teaching(task());
+}
+
+void GrimoirePage::set_mastery(const model::Mastery* m) {
+    m_mastery = m;
+    sync_teaching();
+}
+
+void GrimoirePage::sync_teaching() {
+    if (!m_recipe) return;
+    const bool teach = !teaching || teaching(task());
     const model::LexParser lp;
-    for (const auto& [piece, what] : model::annotate(shown, lp.parse(shown), m_inv))
-        lines += "<tt><b>" + esc(piece) + "</b></tt>   " + esc(what) + "\n";
+    const auto runs = lp.parse(m_shown);
+    const auto known = [this](const std::string& id) { return m_mastery && m_mastery->known(id); };
+    m_teach_bar.set(teach, m_revealed, model::concepts_in(m_shown, runs), known);
+
+    const bool show = explaining();
+    m_explain_head->set_visible(show);
+    m_explain.set_visible(show);
+    if (!show) return;
+    static const model::Mastery none;
+    std::string lines;
+    std::size_t folded = 0;
+    for (const auto& n : model::notes(m_shown, runs, m_inv, m_mastery ? *m_mastery : none)) {
+        if (n.known) ++folded;
+        if (n.known && !m_show_known) continue;
+        lines += "<tt><b>" + esc(n.piece) + "</b></tt>   " + esc(n.what) + "\n";
+    }
+    if (folded && !m_show_known)
+        lines += "<span alpha=\"60%\">" + std::to_string(folded) + (folded == 1 ? " piece" : " pieces") +
+                 " you know folded away. </span><a href=\"mage:show-known\">Show them</a>\n";
+    else if (folded)
+        lines += "<a href=\"mage:show-known\">Fold the pieces you know</a>\n";
     if (!lines.empty()) lines.pop_back();
     m_explain.set_markup(lines);
 }

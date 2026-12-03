@@ -60,6 +60,8 @@ std::vector<NavEntry> mage_nav() {
         {false, "grimoire",  "starred-symbolic",       "Recipes",   "amber"},
         {true,  "",          "",                       "SCRIPTS",   ""},
         {false, "document",  "document-edit-symbolic", "Script",    "violet"},
+        {true,  "",          "",                       "LEARN",     ""},   // s007
+        {false, "concepts",  "help-browser-symbolic",  "Concepts",  "green"},
     };
 }
 

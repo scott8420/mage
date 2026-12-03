@@ -13,6 +13,7 @@
 
 #include "core/Document.hpp"
 #include "core/Drawers.hpp"
+#include "core/About.hpp"
 #include "core/Look.hpp"
 #include "core/Recents.hpp"
 #include "core/Shortcuts.hpp"
@@ -27,6 +28,7 @@
 #include "model/Recipe.hpp"
 #include "model/Run.hpp"
 #include "model/Plan.hpp"
+#include "model/Concept.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>   // getpid (s005)
@@ -37,6 +39,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -822,6 +825,32 @@ int main() {
             }
             check("recipes: every one assembles from hostile inputs, and bash -n accepts it", all_ok, bad);
 
+            // s007: the pipe visualizer's prefix scripts are valid bash too.
+            {
+                bool prefixes_ok = true;
+                std::size_t piped = 0;
+                std::string pbad;
+                for (const auto& r : g->recipes) {
+                    std::string e;
+                    const auto script = m::assemble(r, m::defaults(r), e);
+                    if (!script) continue;
+                    const auto runs = m::LexParser().parse(*script);
+                    const auto ps = m::pipelines(*script, runs);
+                    if (!ps.empty()) ++piped;
+                    for (const auto& pl : ps)
+                        for (std::size_t k = 0; k < pl.stages.size(); ++k) {
+                            const auto f = base / (r.id + "_p" + std::to_string(k) + ".sh");
+                            std::ofstream(f) << m::pipe_prefix(*script, runs, pl, k);
+                            if (std::system(("bash -n '" + f.string() + "' 2>/dev/null").c_str()) != 0) {
+                                prefixes_ok = false;
+                                pbad = r.id + " stage " + std::to_string(k);
+                            }
+                        }
+                }
+                check("concepts: every recipe pipeline's prefixes pass bash -n", prefixes_ok, pbad);
+                check("concepts: some recipes have a pipeline to show", piped >= 2, std::to_string(piped));
+            }
+
             // Run two for real, in a temp folder, with a hostile file name.
             const auto run = [&](const std::string& id, m::Values v) {
                 std::string e;
@@ -1159,6 +1188,170 @@ int main() {
         }
     }
 #endif
+
+    // -- Concepts (s007): the teaching layer's model ------------------------------
+    {
+        namespace m = mage::model;
+        namespace fs = std::filesystem;
+        const auto& all = m::concepts();
+        bool whole = all.size() >= 15;
+        std::set<std::string> ids;
+        std::string why;
+        for (const auto& c : all) {
+            if (!ids.insert(c.id).second) { whole = false; why = "duplicate " + c.id; }
+            if (c.title.empty() || c.line.empty() || c.lesson.size() < 200) { whole = false; why = c.id + " is thin"; }
+        }
+        for (const auto& c : all)
+            for (const auto& s2 : c.see)
+                if (!m::find_concept(s2) || s2 == c.id) { whole = false; why = c.id + " -> " + s2; }
+        check("concepts: 15+ concepts, each with a lesson, links that resolve", whole, why);
+
+        const auto& sample = m::sample_script();
+        const auto runs = m::LexParser().parse(sample);
+        const auto used = m::concepts_in(sample, runs);
+        const auto uses = [&](const char* id) { return std::find(used.begin(), used.end(), id) != used.end(); };
+        check("concepts: the sample script teaches pipes, redirection, quoting, globbing, loops, functions",
+              uses("pipes") && uses("redirection") && uses("quoting") && uses("globbing") && uses("loops") &&
+              uses("functions") && uses("variables") && uses("regex"));
+        bool every_owner_teaches = true;
+        for (const auto& r : runs)
+            if (r.owner != m::Owner::Comment && r.owner != m::Owner::Argument && m::concepts_for(r, sample).empty())
+                { every_owner_teaches = false; why = sample.substr(r.begin, r.end - r.begin); }
+        check("concepts: every piece of the sample but plain arguments links to a concept", every_owner_teaches, why);
+        // in teaching order, each once
+        bool ordered = true;
+        std::size_t last = 0;
+        for (const auto& id : used) {
+            std::size_t at = 0;
+            while (at < all.size() && all[at].id != id) ++at;
+            if (at < last) ordered = false;
+            last = at;
+        }
+        check("concepts: a script's concepts come in teaching order", ordered);
+
+        const auto e127 = m::concepts_for_end(127, false, "bash: line 1: nope: command not found\n");
+        check("concepts: exit 127 teaches commands first", !e127.empty() && e127[0] == "commands");
+        const auto sig = m::concepts_for_end(143, true, "");
+        check("concepts: a signal teaches signals", !sig.empty() && sig[0] == "signals");
+        const auto perm = m::concepts_for_end(1, false, "rm: cannot remove 'x': Permission denied\n");
+        check("concepts: Permission denied teaches permissions",
+              std::find(perm.begin(), perm.end(), "permissions") != perm.end());
+        check("concepts: a clean run with no stderr teaches nothing", m::concepts_for_end(0, false, "").empty());
+
+        // pipelines
+        const auto ps = m::pipelines(sample, runs);
+        check("pipes: the sample has one top-level pipeline of 7 stages (the loop is stage 1)",
+              ps.size() == 1 && ps[0].stages.size() == 7);
+        const std::string q = "x=1; printf 'b\\na\\nb\\n' | sort |\n  uniq -c \\\n | sort -rn > out.txt\n"
+                              "echo 'a|b' | cut -d'|' -f1 && ls | head\n"
+                              "while read l; do echo \"$l\" | rev; done < f\n"
+                              "y=$(ls | wc -l)\n";
+        const auto qr = m::LexParser().parse(q);
+        const auto qp = m::pipelines(q, qr);
+        const auto stage = [&](std::size_t p, std::size_t k) {
+            return p < qp.size() && k < qp[p].stages.size()
+                       ? q.substr(qp[p].stages[k].begin, qp[p].stages[k].end - qp[p].stages[k].begin) : std::string("?");
+        };
+        check("pipes: continued lines, quoted |, && and nested pipelines split right",
+              qp.size() == 3 && qp[0].stages.size() == 4 && stage(0, 2) == "uniq -c" &&
+              stage(0, 3) == "sort -rn > out.txt" && stage(1, 1) == "cut -d'|' -f1" && stage(2, 0) == "ls",
+              std::to_string(qp.size()) + " [" + stage(0, 2) + "] [" + stage(0, 3) + "] [" + stage(1, 1) + "]");
+        check("pipes: pipeline_at finds the one under the cursor",
+              m::pipeline_at(qp, q.find("cut")) == &qp[1] && m::pipeline_at(qp, 0) == &qp[0]);
+        const auto pre = m::pipe_preamble(q, qr, qp[1]);
+        check("pipes: the preamble keeps assignments, drops programs and file writes",
+              pre == "x=1\n", pre);
+
+        // Real runs of each prefix: the data between the stages.
+        const auto sh = [](const std::string& script) {
+            const auto f = fs::temp_directory_path() / "mage_selftest_pipe.sh";
+            std::ofstream(f) << script;
+            std::string out;
+            if (FILE* p = popen(("cd '" + fs::temp_directory_path().string() + "' && bash '" + f.string() + "' 2>&1").c_str(), "r")) {
+                char buf[256];
+                while (fgets(buf, sizeof buf, p)) out += buf;
+                pclose(p);
+            }
+            fs::remove(f);
+            return out;
+        };
+        const std::string t = "printf 'b\\na\\nb\\n' | sort | uniq -c | sort -rn\n";
+        const auto tr = m::LexParser().parse(t);
+        const auto tp = m::pipelines(t, tr);
+        bool flows = tp.size() == 1 && tp[0].stages.size() == 4;
+        std::string got;
+        if (flows) {
+            got = sh(m::pipe_prefix(t, tr, tp[0], 0)) + "|" + sh(m::pipe_prefix(t, tr, tp[0], 1)) + "|" +
+                  sh(m::pipe_prefix(t, tr, tp[0], 3));
+            flows = got == "b\na\nb\n|a\nb\nb\n|      2 b\n      1 a\n";
+        }
+        check("pipes: each prefix shows the data after that stage (real bash)", flows, got);
+
+        const auto smp = m::sample_of("one\ntwo\nthree\n" + std::string(100, 'x') + "\n", 2, 10);
+        check("pipes: a sample keeps the first lines, counts them all, cuts long ones",
+              smp.lines.size() == 2 && smp.total_lines == 4 && smp.cut && m::sample_of("a\nb", 5).total_lines == 2 &&
+              m::sample_of("\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9", 1, 5).lines[0] == "\u00e9\u00e9\u2026");
+
+        // Mastery
+        m::Mastery ms;
+        check("mastery: a new concept is not known", !ms.known("pipes") && m::progress_words(ms, "pipes") == "new");
+        ms.ran_clean({"pipes", "pipes-not-a-concept"});
+        ms.ran_clean({"pipes"});
+        ms.ran_clean({"pipes"});
+        check("mastery: used three times but never read is not known", !ms.known("pipes"));
+        ms.saw("pipes");
+        check("mastery: read + three clean runs = known", ms.known("pipes"));
+        check("mastery: made-up ids are ignored", ms.concepts.count("pipes-not-a-concept") == 0);
+        ms.say("quoting", 1);
+        ms.say("pipes", -1);
+        check("mastery: \"I know this\" and \"keep explaining\" win", ms.known("quoting") && !ms.known("pipes"));
+        ms.set_teach("recipe:keep-lines", false);
+        ms.set_teach("file:/tmp/a.sh", false);
+        ms.set_teach("file:/tmp/a.sh", true);
+        check("mastery: Teach / Just do it is per task",
+              !ms.teach("recipe:keep-lines") && ms.teach("file:/tmp/a.sh") && ms.teach("recipe:other"));
+        const auto mf = (fs::temp_directory_path() / "mage_selftest_mastery" / "mastery.json").string();
+        fs::remove_all(fs::path(mf).parent_path());
+        check("mastery: a missing file is a fresh start", m::load_mastery(mf).concepts.empty());
+        m::save_mastery(mf, ms);
+        const auto back = m::load_mastery(mf);
+        check("mastery: round-trips", back.known("quoting") && !back.known("pipes") &&
+                                      back.concepts.at("pipes").used == 3 && !back.teach("recipe:keep-lines"));
+        std::ofstream(mf) << "{\"concepts\": {\"pipes\": {\"used\": \"lots\", \"said\": 9}}, \"just_do_it\": [1]}";
+        const auto odd = m::load_mastery(mf);
+        check("mastery: odd values load as safe ones", odd.concepts.count("pipes") && odd.concepts.at("pipes").used == 0 &&
+                                                       odd.concepts.at("pipes").said == 1 && odd.just_do_it.empty());
+        fs::remove_all(fs::path(mf).parent_path());
+    }
+
+    // -- About (s006b): every linked library is credited -------------------------
+    {
+        const auto& deps = core::dependencies();
+        const auto has = [&](const std::string& n) {
+            return std::any_of(deps.begin(), deps.end(), [&](const core::Credit& c) { return c.name.find(n) != std::string::npos; });
+        };
+        check("about: GTK, gtkmm, GLib, libsoup, libsecret, spdlog and nlohmann/json are credited",
+              has("GTK") && has("gtkmm") && has("GLib") && has("libsoup") && has("libsecret") && has("spdlog") && has("nlohmann"));
+        bool complete = true;
+        for (const auto& c : deps) complete = complete && !c.license.empty() && c.url.rfind("https://", 0) == 0 && !c.what.empty();
+        for (const auto& c : core::services()) complete = complete && !c.license.empty() && !c.what.empty();
+        check("about: each credit says what it is for, its licence and where it lives", complete);
+        check("about: the version is CMake's", core::app_version() != "0.0.0" && !core::app_version().empty(), core::app_version());
+        const auto json_ver = std::find_if(deps.begin(), deps.end(), [](const core::Credit& c) { return c.name == "nlohmann/json"; });
+        check("about: the built-in JSON library knows its own version", json_ver != deps.end() && json_ver->version.size() >= 5);
+#ifdef MAGE_CMAKELISTS
+        // Every pkg-config module CMake links has a credit.
+        std::ifstream cm(MAGE_CMAKELISTS);
+        std::stringstream cs; cs << cm.rdbuf();
+        const std::string cmake = cs.str();
+        bool all = true;
+        std::string missing;
+        for (const auto& [module, credit] : std::vector<std::pair<std::string, std::string>>{
+                 {"gtkmm-4.0", "gtkmm"}, {"libsoup-3.0", "libsoup"}, {"libsecret-1", "libsecret"}, {"spdlog", "spdlog"}})
+            if (cmake.find(module) != std::string::npos && !has(credit)) { all = false; missing += module + " "; }
+        check("about: every library in CMakeLists.txt is credited", all, missing);
+#endif
+    }
 
     std::cout << "-----------------------------------------------\n";
     std::cout << g_pass << " pass / " << g_fail << " fail\n";
