@@ -10,6 +10,9 @@ endif()
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTKMM REQUIRED gtkmm-4.0)
+# s006: the planner -- HTTP to the Claude API, and the API key in the keyring.
+pkg_check_modules(SOUP REQUIRED libsoup-3.0)
+pkg_check_modules(SECRET REQUIRED libsecret-1)
 find_package(spdlog REQUIRED)
 
 # ── mage_core -- the GTK-free core (the model side of the one real seam) ──────
@@ -55,6 +58,9 @@ add_library(mage_core STATIC
     # The RUN PANEL's GTK-free half (milestone 4, s005): guardrails, exit
     # status in words, run history, the sandbox folder. docs/run-panel.md.
     src/model/Run.cpp
+    # The PLANNER's GTK-free half (milestone 5, s006): the plan's JSON schema,
+    # the request, and plan -> recipe, checked. docs/claude-planner.md.
+    src/model/Plan.cpp
 )
 target_include_directories(mage_core PUBLIC include)
 # Vendored nlohmann/json (header-only, MIT), PRIVATE -- an implementation detail
@@ -135,8 +141,11 @@ add_executable(mage
     # panel under the editor (renders model::Run). docs/run-panel.md.
     src/Runner.cpp
     src/RunPanel.cpp
+    # s006: the planner service (Messages API over libsoup 3) and the keyring
+    # (libsecret). docs/claude-planner.md.
+    src/Planner.cpp
 )
-target_include_directories(mage PRIVATE include ${GTKMM_INCLUDE_DIRS})
-target_link_libraries(mage     PRIVATE ${GTKMM_LIBRARIES} mage_core spdlog::spdlog)
+target_include_directories(mage PRIVATE include ${GTKMM_INCLUDE_DIRS} ${SOUP_INCLUDE_DIRS} ${SECRET_INCLUDE_DIRS})
+target_link_libraries(mage     PRIVATE ${GTKMM_LIBRARIES} ${SOUP_LIBRARIES} ${SECRET_LIBRARIES} mage_core spdlog::spdlog)
 target_link_directories(mage   PRIVATE ${GTKMM_LIBRARY_DIRS})
 target_compile_options(mage    PRIVATE ${GTKMM_CFLAGS_OTHER})

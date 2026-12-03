@@ -26,6 +26,7 @@
 #include "model/Script.hpp"
 #include "model/Recipe.hpp"
 #include "model/Run.hpp"
+#include "model/Plan.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>   // getpid (s005)
@@ -997,6 +998,167 @@ int main() {
         }
         fs::remove_all(dir);
     }
+
+    // -- Plan (s006, milestone 5): Claude plans, Mage writes ---------------------
+#ifdef MAGE_CATALOG_FILE
+    {
+        namespace m = mage::model;
+        namespace fs = std::filesystem;
+        std::ifstream cf(MAGE_CATALOG_FILE);
+        std::stringstream css; css << cf.rdbuf();
+        std::string err;
+        const auto cat = m::parse_catalog(css.str(), err);
+        check("plan: the catalog loads for the planner", cat.has_value(), err);
+        if (cat) {
+            // A plan as the API would send it: grep | cut | sort | uniq.
+            const auto part = [](const std::string& text, const std::string& input = "", const std::string& f = "") {
+                return "{\"text\":\"" + text + "\",\"input\":\"" + input + "\",\"filter\":\"" + f + "\"}";
+            };
+            const auto arg = [](const std::string& parts, const std::string& only_if = "") {
+                return "{\"parts\":[" + parts + "],\"only_if\":\"" + only_if + "\"}";
+            };
+            const auto plan = [&](const std::string& inputs, const std::string& steps, const std::string& save_to = "") {
+                return "{\"possible\":true,\"why_not\":\"\",\"title\":\"Count errors by hour\",\"intent\":\"i\","
+                       "\"inputs\":[" + inputs + "],\"steps\":[" + steps + "],\"save_to\":\"" + save_to +
+                       "\",\"explain\":\"how\"}";
+            };
+            const std::string in_log = R"({"id":"log","kind":"file","label":"Log file","optional":false,"default":"","help":""})";
+            const std::string in_word = R"({"id":"word","kind":"text","label":"Word","optional":false,"default":"ERROR","help":""})";
+            const std::string in_ic = R"({"id":"ic","kind":"bool","label":"Ignore case","optional":true,"default":"","help":""})";
+            const std::string in_col = R"({"id":"col","kind":"number","label":"Column","optional":false,"default":"1","help":""})";
+            const std::string in_out = R"({"id":"out","kind":"save","label":"Save to","optional":false,"default":"","help":""})";
+            const std::string grep_step = "{\"command\":\"grep\",\"what\":\"keep\",\"args\":[" + arg(part("-i"), "ic") + "," +
+                                          arg(part("--")) + "," + arg(part("", "word")) + "," + arg(part("", "log")) + "]}";
+            const std::string good = plan(in_log + "," + in_word + "," + in_ic,
+                grep_step + R"(,{"command":"cut","what":"hour","args":[)" + arg(part("-c")) + "," + arg(part("12-13")) +
+                R"(]},{"command":"sort","what":"","args":[]},{"command":"uniq","what":"","args":[)" + arg(part("-c")) + "]}");
+            const auto r = m::plan_to_recipe(good, *cat);
+            check("plan: a good plan becomes a recipe", r.recipe.has_value(), r.error);
+            if (r.recipe) {
+                check("plan: Mage writes the pipeline", r.recipe->tmpl == "grep {{ic?-i}} -- {{word}} {{log}} | cut -c 12-13 | sort | uniq -c",
+                      r.recipe->tmpl);
+                check("plan: its tools are the catalog's, once each",
+                      r.recipe->tools == std::vector<std::string>{"grep", "cut", "sort", "uniq"});
+                check("plan: it is marked planned, and explained", r.recipe->category == "planned" && r.explain == "how");
+                // Run it for real on a hostile file name.
+                const fs::path base = fs::temp_directory_path() / ("mage-selftest-plan-" + std::to_string(::getpid()));
+                fs::remove_all(base);
+                fs::create_directories(base);
+                const std::string hostile = "my 'odd' log $(touch PWNED).txt";
+                std::ofstream(base / hostile) << "2026-12-01 09:00:01 ERROR a\n2026-12-01 09:10:00 INFO b\n"
+                                                 "2026-12-01 09:20:00 error c\n2026-12-01 10:00:00 ERROR d\n";
+                const auto script = m::assemble(*r.recipe, {{"log", hostile}, {"ic", "true"}}, err);
+                std::string out;
+                if (script) {
+                    std::ofstream(base / "run.sh") << *script;
+                    if (FILE* pp = popen(("cd '" + base.string() + "' && bash run.sh 2>&1").c_str(), "r")) {
+                        char b[256];
+                        while (fgets(b, sizeof b, pp)) out += b;
+                        pclose(pp);
+                    }
+                }
+                check("plan: the planned script runs right on a hostile file name, nothing injected",
+                      out == "      2 09\n      1 10\n" && !fs::exists(base / "PWNED"), out);
+                fs::remove_all(base);
+            }
+            {
+                const auto awk = m::plan_to_recipe(plan(in_log + "," + in_col + "," + in_out,
+                    R"({"command":"awk","what":"col","args":[)" + arg(part("{print $") + "," + part("", "col", "int") + "," + part("}")) +
+                    "," + arg(part("", "log")) + "]}", "out"), *cat);
+                check("plan: parts make one word; save_to writes the file",
+                      awk.recipe && awk.recipe->tmpl == "awk '{print $'{{col|int}}'}' {{log}} > {{out}}",
+                      awk.recipe ? awk.recipe->tmpl : awk.error);
+            }
+            const auto refused = [&](const std::string& p) { return !m::plan_to_recipe(p, *cat).recipe; };
+            check("plan: a command outside the catalog is refused",
+                  refused(plan(in_log, R"({"command":"python3","what":"","args":[)" + arg(part("", "log")) + "]}")));
+            check("plan: an input it never asks for is refused",
+                  refused(plan(in_log, R"({"command":"head","what":"","args":[)" + arg(part("", "nope")) + "," + arg(part("", "log")) + "]}")));
+            check("plan: a check box used as text is refused",
+                  refused(plan(in_log + "," + in_ic, R"({"command":"head","what":"","args":[)" + arg(part("", "ic")) + "," +
+                               arg(part("", "log")) + "]}")));
+            check("plan: a literal with {{ in it is refused",
+                  refused(plan(in_log, R"({"command":"head","what":"","args":[)" + arg(part("{{log}}")) + "," + arg(part("", "log")) + "]}")));
+            check("plan: an input asked for but never used is refused",
+                  refused(plan(in_log + "," + in_word, R"({"command":"head","what":"","args":[)" + arg(part("", "log")) + "]}")));
+            check("plan: save_to must be a file to write",
+                  refused(plan(in_log, R"({"command":"head","what":"","args":[)" + arg(part("", "log")) + "]}", "log")));
+            check("plan: a bad input id is refused",
+                  refused(plan(R"({"id":"Bad Id","kind":"file","label":"x","optional":false,"default":"","help":""})",
+                               R"({"command":"head","what":"","args":[]})")));
+            {
+                const auto no = m::plan_to_recipe(R"({"possible":false,"why_not":"That needs root.","title":"","intent":"",
+                    "inputs":[],"steps":[],"save_to":"","explain":""})", *cat);
+                check("plan: possible=false says why", !no.recipe && no.error == "That needs root.", no.error);
+            }
+            {
+                const auto rm = m::plan_to_recipe(plan(in_log, R"({"command":"rm","what":"","args":[)" + arg(part("", "log")) + "]}"), *cat);
+                check("plan: a guardrail in a plan is named in its notes",
+                      rm.recipe && !rm.notes.empty() && rm.notes[0].find("rm") != std::string::npos);
+            }
+            // The request.
+            {
+                const std::string body = m::plan_request_body("count the errors", *cat, nullptr, "claude-opus-5-5");
+                const bool shape = body.find("\"model\":\"claude-opus-5-5\"") != std::string::npos &&
+                                   body.find("\"json_schema\"") != std::string::npos &&
+                                   body.find("\"fallbacks\":\"default\"") != std::string::npos &&
+                                   body.find("count the errors") != std::string::npos &&
+                                   body.find("ffmpeg") != std::string::npos;
+                check("plan: the request names the model, the schema, the fallback, the catalog and the ask", shape);
+                const std::string haiku = m::plan_request_body("x", *cat, nullptr, "claude-haiku-5-5");
+                check("plan: Haiku asks for no fallback", haiku.find("fallbacks") == std::string::npos &&
+                                                          !m::plan_uses_fallbacks("claude-haiku-5-5") &&
+                                                          m::plan_uses_fallbacks("claude-sonnet-5-5"));
+                check("plan: the schema says every field is required",
+                      m::plan_schema().find("\"additionalProperties\":false") != std::string::npos &&
+                      m::plan_schema().find("\"only_if\"") != std::string::npos);
+            }
+            // The answer.
+            {
+                std::string escaped;
+                for (char c : good) { if (c == '"' || c == '\\') escaped += '\\'; escaped += c; }
+                const std::string ok = "{\"model\":\"claude-opus-5-5\",\"stop_reason\":\"end_turn\",\"content\":["
+                                       "{\"type\":\"thinking\",\"thinking\":\"\"},{\"type\":\"text\",\"text\":\"" + escaped +
+                                       "\"}],\"usage\":{\"input_tokens\":2412,\"output_tokens\":655}}";
+                const auto a = m::read_plan_response(200, ok, *cat);
+                check("plan: a 200 answer gives the recipe, the model and the tokens",
+                      a.recipe && a.model == "claude-opus-5-5" && a.tokens_in == 2412 && a.tokens_out == 655, a.error);
+                check("plan: 401 says the key was not accepted",
+                      m::read_plan_response(401, R"({"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}})", *cat)
+                          .error.find("API key was not accepted") != std::string::npos);
+                check("plan: no answer at all says so", m::read_plan_response(0, "", *cat).error.find("reach") != std::string::npos);
+                check("plan: a refusal says Claude declined",
+                      m::read_plan_response(200, R"({"stop_reason":"refusal","content":[]})", *cat).error.find("declined") != std::string::npos);
+                check("plan: a cut-off answer says so",
+                      m::read_plan_response(200, R"({"stop_reason":"max_tokens","content":[]})", *cat).error.find("cut off") != std::string::npos);
+                check("plan: garbage is not a plan", !m::read_plan_response(200, "<html>", *cat).recipe);
+            }
+            // Keeping plans, and the model setting.
+            {
+                const fs::path dir = fs::temp_directory_path() / ("mage-selftest-mine-" + std::to_string(::getpid()));
+                fs::remove_all(dir);
+                const auto r2 = m::plan_to_recipe(good, *cat);
+                std::vector<m::Recipe> mine;
+                if (r2.recipe) { mine.push_back(*r2.recipe); mine.back().category = "mine"; }
+                const std::string file = (dir / "grimoire" / "mine.json").string();
+                check("plan: my recipes save", m::save_user_recipes(file, mine));
+                const auto back = m::load_user_recipes(file);
+                check("plan: my recipes load back the same", back.size() == 1 && back[0].tmpl == mine[0].tmpl &&
+                                                            back[0].params.size() == mine[0].params.size() &&
+                                                            back[0].category == "mine" && back[0].id == mine[0].id);
+                std::ofstream(file) << "nope";
+                check("plan: a broken recipes file loads as none", m::load_user_recipes(file).empty());
+                const std::string sf = (dir / "planner.json").string();
+                check("plan: no setting -> the default model", m::load_plan_model(sf) == m::kDefaultPlanModel);
+                m::save_plan_model(sf, "claude-sonnet-5-5");
+                check("plan: the model setting round-trips", m::load_plan_model(sf) == "claude-sonnet-5-5");
+                m::save_plan_model(sf, "gpt-nope");
+                check("plan: an unknown model falls back to the default", m::load_plan_model(sf) == m::kDefaultPlanModel);
+                fs::remove_all(dir);
+            }
+        }
+    }
+#endif
 
     std::cout << "-----------------------------------------------\n";
     std::cout << g_pass << " pass / " << g_fail << " fail\n";

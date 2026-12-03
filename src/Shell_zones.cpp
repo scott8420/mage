@@ -3,6 +3,7 @@
 #include "Look.hpp"
 #include "core/Look.hpp"
 #include <filesystem>
+#include <cstdlib>
 #include <glibmm/miscutils.h>
 #include <gtkmm/image.h>
 #include <gtkmm/listboxrow.h>
@@ -273,6 +274,11 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     run->append("Stop", "win.run-stop");
     menu->append_section(run);
 
+    // s006: the planner's settings.
+    auto claude = Gio::Menu::create();
+    claude->append("Claude API key\u2026", "win.api-key");
+    menu->append_section(claude);
+
     auto diag = Gio::Menu::create();
     diag->append("Dump registry", "win.dump-registry");
     menu->append_section(diag);
@@ -412,6 +418,29 @@ void Shell::build_grimoire_page() {  // zone: the Recipes page
     }
     m_grimoire.on_install = [this](const std::string& tool, const std::string& pkg) { on_install_tool(tool, pkg); };
     m_grimoire.on_open_script = [this](const std::string& text) { on_open_script(text); };
+
+    // s006 -- milestone 5: my recipes (kept plans) first, and the planner.
+    const std::filesystem::path data = std::filesystem::path(Glib::get_user_data_dir()) / "mage";
+    m_my_recipes_file = (data / "grimoire" / "mine.json").string();
+    m_plan_settings_file = (std::filesystem::path(Glib::get_user_config_dir()) / "mage" / "planner.json").string();
+    m_plan_model = model::load_plan_model(m_plan_settings_file);
+    auto mine = model::load_user_recipes(m_my_recipes_file);
+    for (auto& r : mine) r.category = "mine";
+    std::erase_if(mine, [this](const model::Recipe& r) { return m_grimoire_data.find(r.id) != nullptr; });
+    m_grimoire_data.recipes.insert(m_grimoire_data.recipes.begin(), mine.begin(), mine.end());
+    m_planner = std::make_unique<ApiPlanner>();
+    keyring::lookup([this](bool ok, const std::string& key, const std::string& why) {
+        if (ok && !key.empty()) { m_api_key = key; m_key_source = "keyring"; return; }
+        if (const char* env = std::getenv("ANTHROPIC_API_KEY"); env && *env) {
+            m_api_key = env;
+            m_key_source = "environment";
+        }
+        if (!ok)
+            if (auto lg = log::get(log::Area::Run)) lg->warn("keyring: {}", why);
+    });
+    m_grimoire.on_plan   = [this](const std::string& ask) { on_plan(ask); };
+    m_grimoire.on_keep   = [this](const std::string& id) { on_keep_recipe(id); };
+    m_grimoire.on_forget = [this](const std::string& id) { on_forget_recipe(id); };
     m_grimoire.set_grimoire(&m_grimoire_data);
     m_stack.add(m_grimoire, "grimoire", "Recipes");
 }

@@ -1,4 +1,10 @@
 #include "Shell.hpp"
+#include <gtkmm/alertdialog.h>
+#include <gtkmm/dropdown.h>
+#include <gtkmm/passwordentry.h>
+#include <gtkmm/stringlist.h>
+#include <glibmm/markup.h>
+#include <cstdlib>
 #include "core/TileText.hpp"
 
 #include <memory>
@@ -230,6 +236,195 @@ void Shell::on_run(const std::string& what) {  // handler
     if (what == "check")        m_run->check();
     else if (what == "sandbox") m_run->run_sandbox();
     else if (what == "folder")  m_run->run_folder();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// s006 -- milestone 5: the planner. "Describe it" -> model::plan_request_body
+// -> Planner (HTTP) -> model::read_plan_response -> a recipe on the Recipes
+// page, category "planned". Claude chooses the steps; Mage writes the bash.
+// ─────────────────────────────────────────────────────────────────────────────
+namespace {
+std::string esc_markup(const std::string& s) { return Glib::Markup::escape_text(s); }
+std::string with_commas(long n) {
+    std::string s = std::to_string(n);
+    for (int i = static_cast<int>(s.size()) - 3; i > 0; i -= 3) s.insert(static_cast<std::size_t>(i), ",");
+    return s;
+}
+}  // namespace
+
+void Shell::on_plan(const std::string& ask) {  // handler
+    if (!m_planner || m_planner->busy()) return;
+    if (m_api_key.empty()) {
+        m_grimoire.set_planning(false, "Mage needs your Anthropic API key to ask Claude.");
+        on_api_key("To plan a task, Mage asks Claude, and that needs your Anthropic API key.");
+        return;
+    }
+    const std::string body = model::plan_request_body(ask, m_catalog, &m_inventory, m_plan_model);
+    m_grimoire.set_planning(true, "Asking Claude (" + esc_markup(m_plan_model) +
+                                  ")… a plan can take half a minute.");
+    if (auto lg = log::get(log::Area::Run)) lg->info("plan: asking {} ({} chars)", m_plan_model, ask.size());
+    const bool sent = m_planner->send(body, m_api_key, model::plan_uses_fallbacks(m_plan_model),
+        [this](int status, const std::string& answer) {
+            auto res = model::read_plan_response(status, answer, m_catalog);
+            if (status == 0 && !answer.empty())
+                if (auto lg = log::get(log::Area::Run)) lg->warn("plan: no answer: {}", answer);
+            if (!res.recipe) {
+                m_grimoire.set_planning(false, "<span foreground=\"#ff7b72\">" + esc_markup(res.error) + "</span>");
+                return;
+            }
+            model::Recipe r = std::move(*res.recipe);
+            // The same plan twice is one entry.
+            std::erase_if(m_grimoire_data.recipes, [&](const model::Recipe& x) { return x.id == r.id; });
+            const std::string id = r.id;
+            m_grimoire_data.recipes.insert(m_grimoire_data.recipes.begin(), std::move(r));
+
+            std::string info = "<b>Claude's plan</b>";
+            if (!res.model.empty() || res.tokens_in)
+                info += "  <span alpha=\"60%\">" + esc_markup(res.model) + " · " + with_commas(res.tokens_in) +
+                        " tokens in, " + with_commas(res.tokens_out) + " out</span>";
+            if (!res.explain.empty()) info += "\n" + esc_markup(res.explain);
+            for (const auto& n : res.notes) info += "\n<span foreground=\"#ff7b72\">⚠ " + esc_markup(n) + "</span>";
+            info += "\n<span alpha=\"70%\">Claude chose the steps and the inputs; Mage wrote the bash and quotes "
+                    "every value you type. Read it before you run it.</span>";
+            m_grimoire.set_plan_info(id, info);
+            m_grimoire.set_grimoire(&m_grimoire_data);
+            m_grimoire.select(id);
+            m_grimoire.set_planning(false, "Planned. It is at the top of the list.");
+        });
+    if (!sent) m_grimoire.set_planning(false, "Could not send the request.");
+}
+
+void Shell::save_my_recipes() {  // helper
+    std::vector<model::Recipe> mine;
+    for (const auto& r : m_grimoire_data.recipes)
+        if (r.category == "mine") mine.push_back(r);
+    if (!model::save_user_recipes(m_my_recipes_file, mine))
+        show_error("Could not save your recipes", "Mage could not write " + m_my_recipes_file + ".");
+}
+
+void Shell::on_keep_recipe(const std::string& id) {  // handler
+    for (auto& r : m_grimoire_data.recipes)
+        if (r.id == id) r.category = "mine";
+    save_my_recipes();
+    m_grimoire.set_grimoire(&m_grimoire_data);
+    m_grimoire.select(id);
+}
+
+void Shell::on_forget_recipe(const std::string& id) {  // handler
+    const auto* r = m_grimoire_data.find(id);
+    if (!r) return;
+    auto dialog = Gtk::AlertDialog::create("Remove “" + r->title + "” from your recipes?");
+    dialog->set_detail("It is deleted from " + m_my_recipes_file + ". There is no undo.");
+    dialog->set_buttons({"Cancel", "Remove"});
+    dialog->set_cancel_button(0);
+    dialog->set_default_button(0);
+    dialog->set_modal(true);
+    dialog->choose(*this, [this, dialog, id](const Glib::RefPtr<Gio::AsyncResult>& result) {
+        int answer = 0;
+        try { answer = dialog->choose_finish(result); } catch (const Glib::Error&) { answer = 0; }
+        if (answer != 1) return;
+        std::erase_if(m_grimoire_data.recipes, [&](const model::Recipe& x) { return x.id == id; });
+        save_my_recipes();
+        m_grimoire.set_grimoire(&m_grimoire_data);
+    });
+}
+
+// The API key and the model, in a small window. The key goes to the keyring
+// (libsecret) and nowhere else; the model to ~/.config/mage/planner.json.
+void Shell::on_api_key(const std::string& note) {  // handler
+    m_key_window = std::make_unique<Gtk::Window>();
+    auto& w = *m_key_window;
+    w.set_title("Claude API key");
+    w.set_transient_for(*this);
+    w.set_modal(true);
+    w.set_default_size(520, -1);
+    w.set_name("shell.api_key");
+    auto box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 10);
+    box->set_margin(18);
+    const auto line = [&](const std::string& markup, const char* css = nullptr) {
+        auto l = Gtk::make_managed<Gtk::Label>();
+        l->set_markup(markup);
+        l->set_xalign(0.0f);
+        l->set_wrap(true);
+        if (css) l->add_css_class(css);
+        box->append(*l);
+        return l;
+    };
+    if (!note.empty()) line("<b>" + esc_markup(note) + "</b>");
+    line("Mage asks Claude to plan a task from your words. That uses your own Anthropic API key, "
+         "billed to your account per use (a plan costs a few cents with Opus, less with the others). Get one at "
+         "<a href=\"https://console.anthropic.com/settings/keys\">console.anthropic.com</a>.");
+    line(m_key_source == "keyring"       ? "A key is saved in your keyring."
+         : m_key_source == "environment" ? "Using the key in ANTHROPIC_API_KEY (from the environment)."
+                                         : "No key yet.", "dim");
+    auto entry = Gtk::make_managed<Gtk::PasswordEntry>();
+    entry->set_show_peek_icon(true);
+    entry->property_placeholder_text() = m_key_source == "keyring" ? "Paste a new key to replace it" : "sk-ant-...";
+    box->append(*entry);
+    line("<b>Model</b>");
+    std::vector<Glib::ustring> names;
+    guint chosen = 0;
+    for (std::size_t i = 0; i < model::plan_models().size(); ++i) {
+        names.push_back(model::plan_models()[i].second);
+        if (model::plan_models()[i].first == m_plan_model) chosen = static_cast<guint>(i);
+    }
+    auto drop = Gtk::make_managed<Gtk::DropDown>(Gtk::StringList::create(names));
+    drop->set_selected(chosen);
+    box->append(*drop);
+    line("The key is kept in your desktop's keyring (GNOME Keyring or KWallet), never in a file.", "dim");
+    auto status = line("", "stop");
+    status->set_visible(false);
+
+    auto buttons = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    buttons->set_halign(Gtk::Align::END);
+    auto remove = Gtk::make_managed<Gtk::Button>("Remove key");
+    remove->add_css_class("ghost");
+    remove->set_visible(m_key_source == "keyring");
+    auto cancel = Gtk::make_managed<Gtk::Button>("Cancel");
+    cancel->add_css_class("ghost");
+    auto save = Gtk::make_managed<Gtk::Button>("Save");
+    save->add_css_class("suggested-action");
+    save->add_css_class("act");
+    buttons->append(*remove);
+    buttons->append(*cancel);
+    buttons->append(*save);
+    box->append(*buttons);
+    w.set_child(*box);
+
+    cancel->signal_clicked().connect([this] { m_key_window->set_visible(false); });
+    remove->signal_clicked().connect([this, status] {
+        keyring::clear([this, status](bool ok, const std::string& why) {
+            if (!ok) { status->set_text("Could not remove it: " + why); status->set_visible(true); return; }
+            m_api_key.clear();
+            m_key_source.clear();
+            if (const char* env = std::getenv("ANTHROPIC_API_KEY"); env && *env) { m_api_key = env; m_key_source = "environment"; }
+            m_key_window->set_visible(false);
+        });
+    });
+    save->signal_clicked().connect([this, entry, drop, status] {
+        const auto sel = drop->get_selected();
+        if (sel < model::plan_models().size()) {
+            m_plan_model = model::plan_models()[sel].first;
+            model::save_plan_model(m_plan_settings_file, m_plan_model);
+        }
+        std::string key = entry->get_text();
+        key.erase(0, key.find_first_not_of(" \t\r\n"));
+        key.erase(key.find_last_not_of(" \t\r\n") + 1);
+        if (key.empty()) { m_key_window->set_visible(false); return; }   // only the model changed
+        keyring::store(key, [this, key, status](bool ok, const std::string& why) {
+            if (!ok) {
+                status->set_text("The keyring did not take it: " + why +
+                                 ". You can set ANTHROPIC_API_KEY in your environment instead.");
+                status->set_visible(true);
+                return;
+            }
+            m_api_key = key;
+            m_key_source = "keyring";
+            m_key_window->set_visible(false);
+            m_grimoire.set_planning(false, "Key saved. Describe a task and press Plan it.");
+        });
+    });
+    w.present();
 }
 
 }  // namespace mage

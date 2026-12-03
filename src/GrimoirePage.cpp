@@ -33,6 +33,11 @@ Gtk::Label* text_label(const std::string& markup, const char* css = nullptr) {
 GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, bool dark)
     : widgets::Box(name, Gtk::Orientation::HORIZONTAL, 0),
       m_inv(inv),
+      m_ask("shell.grimoire.ask"),
+      m_plan("shell.grimoire.plan", "Plan it"),
+      m_plan_status("shell.grimoire.plan_status"),
+      m_plan_info("shell.grimoire.plan_info"),
+      m_keep("shell.grimoire.keep", "Keep as my recipe"),
       m_list("shell.grimoire.list"),
       m_right_scroll("shell.grimoire.right_scroll"),
       m_right("shell.grimoire.right", Gtk::Orientation::VERTICAL, 10),
@@ -51,6 +56,31 @@ GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, b
     auto left = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
     left->set_margin(12);
     left->set_size_request(260, -1);
+    // s006: describe a task in plain words; Claude plans it, Mage writes it.
+    left->append(*text_label("<b>Describe a task</b>"));
+    m_ask.set_placeholder_text("e.g. count the errors in a log, by hour");
+    m_ask.set_tooltip_text("Say what you want done, in plain words. Claude plans it from the apps in the "
+                           "catalog; Mage writes the bash and shows you every piece before anything runs.");
+    m_ask.signal_activate().connect([this] { m_plan.activate(); });
+    left->append(m_ask);
+    m_plan.add_css_class("suggested-action");
+    m_plan.add_css_class("act");
+    m_plan.signal_clicked().connect([this] {
+        const std::string ask = m_ask.get_text();
+        if (ask.find_first_not_of(" \t") == std::string::npos) {
+            set_planning(false, "Type what you want done first.");
+            return;
+        }
+        if (on_plan) on_plan(ask);
+    });
+    left->append(m_plan);
+    m_plan_status.set_xalign(0.0f);
+    m_plan_status.set_wrap(true);
+    m_plan_status.add_css_class("dim");
+    m_plan_status.set_visible(false);
+    left->append(m_plan_status);
+    left->append(*Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::HORIZONTAL));
+
     left->append(*text_label("<b>Recipes</b>"));
     m_list.set_selection_mode(Gtk::SelectionMode::SINGLE);
     m_list.add_css_class("navigation-sidebar");
@@ -78,6 +108,12 @@ GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, b
     m_intent.add_css_class("hero-sub");
     m_right.append(m_intent);
     m_right.append(m_needs);
+    // s006: for a planned recipe, Claude's word on it and what to watch for.
+    m_plan_info.set_xalign(0.0f);
+    m_plan_info.set_wrap(true);
+    m_plan_info.add_css_class("detail");
+    m_plan_info.set_visible(false);
+    m_right.append(m_plan_info);
 
     m_right.append(*text_label("<b>Inputs</b>"));
     m_right.append(m_form);
@@ -113,7 +149,17 @@ GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, b
     m_open.signal_clicked().connect([this] {
         if (!m_script.empty() && on_open_script) on_open_script(m_script);
     });
-    m_right.append(m_open);
+    m_keep.add_css_class("ghost");
+    m_keep.signal_clicked().connect([this] {
+        if (!m_recipe) return;
+        const std::string id = m_recipe->id;
+        if (m_recipe->category == "planned" && on_keep) on_keep(id);
+        else if (m_recipe->category == "mine" && on_forget) on_forget(id);
+    });
+    auto actions = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    actions->append(m_open);
+    actions->append(m_keep);
+    m_right.append(*actions);
 
     m_right_scroll.set_child(m_right);
     m_right_scroll.set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
@@ -138,7 +184,9 @@ void GrimoirePage::rebuild_list() {
         box->set_margin_top(4);
         box->set_margin_bottom(4);
         box->append(*text_label("<b>" + esc(r.title) + "</b>"));
-        auto cat = Gtk::make_managed<Gtk::Label>(r.category);
+        auto cat = Gtk::make_managed<Gtk::Label>(r.category == "planned" ? "planned by Claude, not kept yet"
+                                                 : r.category == "mine"  ? "my recipe"
+                                                                          : r.category);
         cat->set_xalign(0.0f);
         cat->add_css_class("dim-label");
         cat->add_css_class("caption");
@@ -154,6 +202,11 @@ void GrimoirePage::show_recipe(const model::Recipe* r) {
     if (!r) return;
     m_title.set_text(r->title);
     m_intent.set_text(r->intent);
+    const auto info = m_plan_infos.find(r->id);
+    m_plan_info.set_visible(info != m_plan_infos.end());
+    if (info != m_plan_infos.end()) m_plan_info.set_markup(info->second);
+    m_keep.set_visible(r->category == "planned" || r->category == "mine");
+    m_keep.set_label(r->category == "mine" ? "Remove from my recipes" : "Keep as my recipe");
     m_values = model::defaults(*r);
     refresh_needs();
     build_form();
@@ -293,6 +346,33 @@ void GrimoirePage::reassemble() {
         lines += "<tt><b>" + esc(piece) + "</b></tt>   " + esc(what) + "\n";
     if (!lines.empty()) lines.pop_back();
     m_explain.set_markup(lines);
+}
+
+// ── s006: the planner's side of the page ─────────────────────────────────────
+void GrimoirePage::set_planning(bool busy, const std::string& status) {
+    m_plan.set_sensitive(!busy);
+    m_ask.set_sensitive(!busy);
+    m_plan.set_label(busy ? "Planning\u2026" : "Plan it");
+    m_plan_status.set_visible(!status.empty());
+    m_plan_status.set_markup(status);
+}
+
+void GrimoirePage::set_plan_info(const std::string& id, const std::string& markup) {
+    m_plan_infos[id] = markup;
+    if (m_recipe && m_recipe->id == id) {
+        m_plan_info.set_markup(markup);
+        m_plan_info.set_visible(true);
+    }
+}
+
+void GrimoirePage::select(const std::string& id) {
+    if (!m_g) return;
+    for (std::size_t i = 0; i < m_g->recipes.size(); ++i)
+        if (m_g->recipes[i].id == id)
+            if (auto* row = m_list.get_row_at_index(static_cast<int>(i))) {
+                m_list.select_row(*row);   // -> show_recipe
+                return;
+            }
 }
 
 }  // namespace mage

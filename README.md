@@ -19,10 +19,12 @@ them -- but learning them means years of immersion. Mage closes that gap:
 - **Triggers** -- run a script on a timer, a file change, a device plugged in,
   login.
 
-Status: **milestone 4** (s005): the Inventory page -- the catalog of console
+Status: **milestone 5** (s006): the Inventory page -- the catalog of console
 apps scanned against this machine, with Install through PackageKit; the
 Recipes page -- pick a task, fill in its inputs, and Mage writes the bash,
-explained piece by piece; and the Script page, where a script is coloured
+explained piece by piece, or describe a task in plain words and Claude
+plans it (your Anthropic API key, kept in the keyring) while Mage writes
+the bash; and the Script page, where a script is coloured
 by who reads each piece, with hover explanations, and a run panel under
 it: Check (`bash -n`), Run in a sandbox folder of sample files or in a
 folder you pick, Stop, the output with errors in red, the exit status in
@@ -40,10 +42,10 @@ rest of Mage arrives milestone by milestone (see `docs/` in the workspace).
 ./uninstall.sh
 ```
 
-Deps (Fedora): `gtkmm4.0-devel spdlog-devel cmake gcc-c++`. Installing tools
+Deps (Fedora): `gtkmm4.0-devel spdlog-devel libsoup3-devel libsecret-devel cmake gcc-c++`. Installing tools
 from the Inventory page needs PackageKit (`PackageKit`, on by default in
 Fedora Workstation).
-Deps (Ubuntu/Debian): `libgtkmm-4.0-dev libspdlog-dev cmake g++`.
+Deps (Ubuntu/Debian): `libgtkmm-4.0-dev libspdlog-dev libsoup-3.0-dev libsecret-1-dev cmake g++`.
 
 ## License
 

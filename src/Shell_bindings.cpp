@@ -33,6 +33,8 @@ void Shell::bind_actions() {  // bindings: actions + recents group
     add_action("run-sandbox", [this] { on_run("sandbox"); });
     add_action("run-folder",  [this] { on_run("folder"); });
     add_action("run-stop",    [this] { on_run("stop"); });
+    // s006: the planner's key and model.
+    add_action("api-key",     [this] { on_api_key(""); });
 
     // Recents: a "recents" action group with a PARAMETERISED open verb --
     // recents.open(<path>) carries each entry's path as its target, so one

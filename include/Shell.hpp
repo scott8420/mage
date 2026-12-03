@@ -8,6 +8,8 @@
 #include "PackageKit.hpp"
 #include "ScriptView.hpp"   // s003: the editor coloured by owner
 #include "RunPanel.hpp"     // s005: Check / Run under the editor
+#include "Planner.hpp"      // s006: asking Claude for a plan
+#include "model/Plan.hpp"
 #include "GrimoirePage.hpp"  // s004: recipes + wizard
 #include "model/Recipe.hpp"
 #include "model/Catalog.hpp"
@@ -117,6 +119,11 @@ private:
     void on_install_tool(const std::string& tool, const std::string& package);   // category: handler
     void on_open_script(const std::string& text);   // category: handler: s004 -- a recipe's script -> a new, unsaved Script
     void on_run(const std::string& what);        // category: handler: s005 -- F7 check, F5 sandbox, Shift+F5 stop, menu
+    void on_plan(const std::string& ask);        // category: handler: s006 -- Describe it -> Claude's plan -> a recipe
+    void on_keep_recipe(const std::string& id);  // category: handler: s006 -- a planned recipe becomes one of mine
+    void on_forget_recipe(const std::string& id);   // category: handler: s006 -- remove one of mine (asks)
+    void on_api_key(const std::string& note);    // category: handler: s006 -- the API key + model window
+    void save_my_recipes();                      // category: helper: s006 -- the "mine" recipes to disk
     void on_nav(const std::string& id);          // category: handler: s002b -- a sidebar row -> its page + tint
     void sync_nav();                             // category: helper: the page showing -> the row selected + the window tint
 
@@ -213,6 +220,14 @@ private:
     // s005 -- milestone 4. Runs m_doc_view's script; after m_script, whose
     // guardrails it reads (so it is destroyed first).
     std::unique_ptr<RunPanel> m_run;
+    // s006 -- milestone 5: the planner. The key comes from the keyring (or
+    // ANTHROPIC_API_KEY) and is only ever held here, never written to a file.
+    std::unique_ptr<Planner>  m_planner;
+    std::string               m_api_key;
+    std::string               m_key_source;     // "keyring", "environment" or ""
+    std::string               m_plan_model;
+    std::string               m_plan_settings_file, m_my_recipes_file;
+    std::unique_ptr<Gtk::Window> m_key_window;
 };
 
 }  // namespace mage

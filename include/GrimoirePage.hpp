@@ -13,6 +13,7 @@
 #include "model/Recipe.hpp"
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -33,6 +34,16 @@ public:
     std::function<void(const std::string& tool, const std::string& package)> on_install;
     std::function<void(const std::string& script)> on_open_script;
 
+    // s006 -- milestone 5: "Describe it". The Shell asks Claude and adds the
+    // planned recipe to the grimoire (category "planned"); Keep makes it one
+    // of "mine" (saved), Remove drops one of mine.
+    std::function<void(const std::string& ask)> on_plan;
+    std::function<void(const std::string& id)>  on_keep;
+    std::function<void(const std::string& id)>  on_forget;
+    void set_planning(bool busy, const std::string& status);   // status: markup
+    void set_plan_info(const std::string& id, const std::string& markup);   // shown with that recipe
+    void select(const std::string& id);
+
 private:
     void rebuild_list();
     void show_recipe(const model::Recipe* r);
@@ -47,6 +58,12 @@ private:
     std::string             m_script;   // the last good assembly ("" = none)
     bool                    m_painting = false;
 
+    widgets::Entry          m_ask;
+    widgets::Button         m_plan;
+    widgets::Label          m_plan_status;
+    widgets::Label          m_plan_info;
+    widgets::Button         m_keep;
+    std::map<std::string, std::string> m_plan_infos;
     widgets::ListBox        m_list;
     widgets::ScrolledWindow m_right_scroll;
     widgets::Box            m_right;
