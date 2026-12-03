@@ -16,6 +16,10 @@
 
 #include <functional>
 #include <map>
+#include <gtkmm/listboxrow.h>
+#include <gtkmm/image.h>
+#include <gtkmm/searchentry.h>
+#include <set>
 #include <memory>
 #include <string>
 #include <vector>
@@ -74,7 +78,21 @@ private:
     bool                    m_revealed = false;     // "Explain this", this recipe only
     bool                    m_show_known = false;   // unfold the pieces you know
     bool                    m_painting = false;
-    std::vector<std::size_t> m_order;   // list row -> recipe index (s010: grouped)
+    // s010b: the list is groups that open and close. One entry per list row.
+    struct ListRow {
+        bool            header = false;
+        std::string     category;
+        std::size_t     recipe = 0;         // index in m_g->recipes (not for headers)
+        Gtk::ListBoxRow* row = nullptr;
+        Gtk::Image*     arrow = nullptr;    // headers only
+        Gtk::Label*     count = nullptr;    // headers only
+    };
+    std::vector<ListRow>  m_rows;
+    std::set<std::string> m_open_cats;           // open categories (kept across rebuilds)
+    bool                  m_opened_once = false;
+    std::string           m_filter;         // lower-case
+    void apply_list();                      // open / closed / filter -> visibility
+    bool matches(const model::Recipe& r) const;
 
     widgets::Entry          m_ask;
     widgets::Button         m_plan;
@@ -82,6 +100,7 @@ private:
     widgets::Label          m_plan_info;
     widgets::Button         m_keep;
     std::map<std::string, std::string> m_plan_infos;
+    Gtk::SearchEntry*       m_find = nullptr;
     widgets::ListBox        m_list;
     widgets::ScrolledWindow m_right_scroll;
     widgets::Box            m_right;

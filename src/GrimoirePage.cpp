@@ -7,6 +7,8 @@
 #include <gtkmm/filedialog.h>
 #include <gtkmm/grid.h>
 #include <gtkmm/label.h>
+#include <gtkmm/searchentry.h>
+#include <gtkmm/image.h>
 #include <gtkmm/listboxrow.h>
 #include <gtkmm/separator.h>
 #include <gtkmm/window.h>
@@ -85,28 +87,30 @@ GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, b
     left->append(*text_label("<b>Recipes</b>"));
     m_list.set_selection_mode(Gtk::SelectionMode::SINGLE);
     m_list.add_css_class("navigation-sidebar");
-    // s010: a heading over the first recipe of each category.
-    m_list.set_header_func([this](Gtk::ListBoxRow* row, Gtk::ListBoxRow* before) {
-        const auto cat_at = [this](Gtk::ListBoxRow* r) -> std::string {
-            if (!r || !m_g) return "\x01";
-            const auto i = static_cast<std::size_t>(r->get_index());
-            return i < m_order.size() ? m_g->recipes[m_order[i]].category : "\x01";
-        };
-        const std::string cat = cat_at(row);
-        if (before && cat_at(before) == cat) { row->unset_header(); return; }
-        auto h = Gtk::make_managed<Gtk::Label>(model::category_title(cat));
-        h->set_xalign(0.0f);
-        h->add_css_class("heading");
-        h->add_css_class("dim-label");
-        h->set_margin_top(before ? 12 : 4);
-        h->set_margin_bottom(2);
-        h->set_margin_start(8);
-        row->set_header(*h);
+    // s010b: each category is a heading that opens and closes its recipes
+    // (click it, or Enter on it); the search box looks through all of them.
+    m_find = Gtk::make_managed<Gtk::SearchEntry>();
+    m_find->set_placeholder_text("Find a recipe");
+    m_find->signal_search_changed().connect([this] {
+        std::string f = m_find->get_text();
+        for (auto& c : f) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        m_filter = f;
+        apply_list();
+    });
+    left->append(*m_find);
+    m_list.signal_row_activated().connect([this](Gtk::ListBoxRow* row) {
+        if (!row) return;
+        const auto i = static_cast<std::size_t>(row->get_index());
+        if (i >= m_rows.size() || !m_rows[i].header) return;
+        const auto& cat = m_rows[i].category;
+        if (!m_open_cats.erase(cat)) m_open_cats.insert(cat);
+        apply_list();
     });
     m_list.signal_row_selected().connect([this](Gtk::ListBoxRow* row) {
         if (m_painting || !row || !m_g) return;
         const auto i = static_cast<std::size_t>(row->get_index());
-        if (i < m_order.size() && m_order[i] < m_g->recipes.size()) show_recipe(&m_g->recipes[m_order[i]]);
+        if (i < m_rows.size() && !m_rows[i].header && m_rows[i].recipe < m_g->recipes.size())
+            show_recipe(&m_g->recipes[m_rows[i].recipe]);
     });
     auto list_scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
     list_scroll->set_child(m_list);
@@ -213,14 +217,47 @@ void GrimoirePage::rebuild_list() {
     m_painting = true;
     while (auto* row = m_list.get_row_at_index(0)) m_list.remove(*row);
     m_painting = false;
-    m_order.clear();
+    m_rows.clear();
     if (!m_g || m_g->recipes.empty()) { show_recipe(nullptr); return; }
-    m_order = model::list_order(*m_g);
-    for (const auto i : m_order) {
+    const auto order = model::list_order(*m_g);
+    // First time: open the group of the first recipe; later, keep what was open
+    // and open the group of whatever is new (a plan, a kept recipe).
+    if (!m_opened_once) { m_open_cats.insert(m_g->recipes[order.front()].category); m_opened_once = true; }
+    for (const auto c : {"planned", "mine"})
+        for (const auto& r : m_g->recipes) if (r.category == c) m_open_cats.insert(c);
+
+    std::string cat = "\x01";
+    for (const auto i : order) {
         const auto& r = m_g->recipes[i];
+        if (r.category != cat) {
+            cat = r.category;
+            auto head = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+            head->set_margin_top(m_rows.empty() ? 2 : 8);
+            head->set_margin_bottom(2);
+            auto arrow = Gtk::make_managed<Gtk::Image>();
+            head->append(*arrow);
+            auto title = Gtk::make_managed<Gtk::Label>(model::category_title(cat));
+            title->set_xalign(0.0f);
+            title->add_css_class("heading");
+            head->append(*title);
+            auto count = Gtk::make_managed<Gtk::Label>();
+            count->add_css_class("dim-label");
+            count->add_css_class("caption");
+            count->set_hexpand(true);
+            count->set_xalign(1.0f);
+            head->append(*count);
+            auto row = Gtk::make_managed<Gtk::ListBoxRow>();
+            row->set_child(*head);
+            row->set_selectable(false);
+            row->set_activatable(true);
+            row->set_tooltip_text("Open or close " + model::category_title(cat));
+            m_list.append(*row);
+            m_rows.push_back({true, cat, 0, row, arrow, count});
+        }
         auto box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 2);
         box->set_margin_top(4);
         box->set_margin_bottom(4);
+        box->set_margin_start(20);
         box->append(*text_label("<b>" + esc(r.title) + "</b>"));
         std::string tools;
         for (const auto& t : r.tools) tools += (tools.empty() ? "" : " \u00b7 ") + t;
@@ -230,9 +267,43 @@ void GrimoirePage::rebuild_list() {
         sub->add_css_class("dim-label");
         sub->add_css_class("caption");
         box->append(*sub);
-        m_list.append(*box);
+        auto row = Gtk::make_managed<Gtk::ListBoxRow>();
+        row->set_child(*box);
+        row->set_activatable(false);
+        m_list.append(*row);
+        m_rows.push_back({false, cat, i, row, nullptr, nullptr});
     }
-    m_list.select_row(*m_list.get_row_at_index(0));   // -> show_recipe
+    apply_list();
+    for (const auto& lr : m_rows)
+        if (!lr.header && lr.row->get_visible()) { m_list.select_row(*lr.row); break; }   // -> show_recipe
+}
+
+bool GrimoirePage::matches(const model::Recipe& r) const {
+    if (m_filter.empty()) return true;
+    std::string hay = r.title + " " + r.intent + " " + model::category_title(r.category);
+    for (const auto& t : r.tools) hay += " " + t;
+    for (auto& c : hay) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return hay.find(m_filter) != std::string::npos;
+}
+
+void GrimoirePage::apply_list() {
+    if (!m_g) return;
+    const bool finding = !m_filter.empty();
+    for (std::size_t h = 0; h < m_rows.size(); ++h) {
+        if (!m_rows[h].header) continue;
+        const bool open = finding || m_open_cats.count(m_rows[h].category);
+        std::size_t total = 0, hits = 0;
+        for (std::size_t k = h + 1; k < m_rows.size() && !m_rows[k].header; ++k) {
+            const bool hit = matches(m_g->recipes[m_rows[k].recipe]);
+            ++total;
+            if (hit) ++hits;
+            m_rows[k].row->set_visible(open && hit);
+        }
+        m_rows[h].row->set_visible(!finding || hits > 0);
+        m_rows[h].arrow->set_from_icon_name(open ? "pan-down-symbolic" : "pan-end-symbolic");
+        m_rows[h].count->set_text(finding ? std::to_string(hits) + " of " + std::to_string(total)
+                                          : std::to_string(total));
+    }
 }
 
 void GrimoirePage::show_recipe(const model::Recipe* r) {
@@ -444,12 +515,14 @@ void GrimoirePage::set_plan_info(const std::string& id, const std::string& marku
 
 void GrimoirePage::select(const std::string& id) {
     if (!m_g) return;
-    for (std::size_t i = 0; i < m_order.size(); ++i)
-        if (m_g->recipes[m_order[i]].id == id)
-            if (auto* row = m_list.get_row_at_index(static_cast<int>(i))) {
-                m_list.select_row(*row);   // -> show_recipe
-                return;
-            }
+    for (const auto& lr : m_rows)
+        if (!lr.header && m_g->recipes[lr.recipe].id == id) {
+            m_open_cats.insert(lr.category);
+            if (!lr.row->get_visible() && m_find) m_find->set_text("");   // a filter hid it
+            apply_list();
+            m_list.select_row(*lr.row);   // -> show_recipe
+            return;
+        }
 }
 
 }  // namespace mage
