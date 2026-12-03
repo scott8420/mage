@@ -265,6 +265,9 @@ void Shell::build_pages() {  // zone: the pattern pages
     // The Document page (the document-lifecycle stone).
     build_document_page();
 
+    // s008 -- milestone 7: scripts that run on their own.
+    build_triggers_page();
+
 }
 
 
@@ -304,6 +307,7 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     run->append("Run in sandbox", "win.run-sandbox");
     run->append("Run in folder\u2026", "win.run-folder");
     run->append("Stop", "win.run-stop");
+    run->append("Run it on a trigger\u2026", "win.run-trigger");   // s008
     menu->append_section(run);
 
     // s006: the planner's settings.
@@ -537,6 +541,31 @@ void Shell::sync_doc_teaching() {  // helper
                      model::concepts_in(m_script->text(), m_script->runs()),
                      [this](const std::string& id) { return m_mastery.known(id); });
     if (m_run) m_run->sync_teaching();
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// s008 -- milestone 7: triggers (docs/triggers.md). The page keeps the
+// triggers and talks to the user's systemd; the Shell hands it the paths and
+// the Script page's script.
+// ─────────────────────────────────────────────────────────────────────────────
+void Shell::build_triggers_page() {  // zone: the Triggers page
+    m_triggers_page = std::make_unique<TriggersPage>("shell.triggers.page", &m_inventory, look::enabled());
+    m_triggers_page->script_source = [this]() -> std::pair<std::string, std::string> {
+        if (!m_doc.open) return {"", ""};
+        return {core::doc_display_name(m_doc), m_doc_view.get_buffer()->get_text(true)};
+    };
+    m_triggers_page->on_concept = [this](const std::string& id) { show_concept(id); };
+    const std::filesystem::path data = std::filesystem::path(Glib::get_user_data_dir()) / "mage";
+    m_triggers_page->set_paths((data / "triggers.json").string(), (data / "triggers").string(),
+                               (std::filesystem::path(Glib::get_user_config_dir()) / "systemd" / "user").string(),
+                               Glib::get_home_dir());
+    m_stack.add(*m_triggers_page, "triggers", "Triggers");
+}
+
+void Shell::on_new_trigger() {  // handler
+    if (!m_triggers_page) return;
+    m_stack.set_visible_child("triggers");
+    m_triggers_page->new_from_script();
 }
 
 }  // namespace mage

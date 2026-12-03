@@ -252,6 +252,24 @@ const std::vector<Concept>& concepts() {
          "trap 'echo cleaning up; rm -f \"$tmp\"' EXIT\n"
          "kill -TERM \"$pid\"",
          {"processes", "exit-codes"}},
+
+        {"timers", "Timers, units and the journal",
+         "systemd starts things for you: a unit says what to run, a timer or a path unit says when.",
+         "On most Linux systems, systemd starts and watches everything that runs on its own. Each "
+         "thing it manages is a unit, a small text file. A .service unit says what to run "
+         "(ExecStart=) and where (WorkingDirectory=). A .timer unit starts a service at times "
+         "written as a calendar (OnCalendar=Mon..Fri 08:30). A .path unit starts one when a file or "
+         "folder changes.\n\n"
+         "Your own units live in ~/.config/systemd/user and run as you, with no root: systemctl "
+         "--user enable --now turns one on, disable --now turns it off, list-timers shows when "
+         "each will next run.\n\n"
+         "There is no terminal: whatever the script prints goes to the journal, the system's log. "
+         "journalctl --user -u NAME shows it. Mage's Triggers page writes these files for you and "
+         "shows them before installing. (cron is the older way to do the same.)",
+         "systemctl --user list-timers\n"
+         "journalctl --user -n 20 --no-pager\n"
+         "systemd-analyze calendar 'Mon..Fri 08:30'",
+         {"processes", "streams", "paths"}},
     };
     return all;
 }
@@ -358,6 +376,9 @@ std::vector<std::string> concepts_for(const Run& r, const std::string& script) {
                 add(out, "processes");
             else if (t == "env" || t == "printenv") add(out, "environment");
             else if (t == "realpath" || t == "pwd" || t == "basename" || t == "dirname") add(out, "paths");
+            else if (t == "systemctl" || t == "journalctl" || t == "crontab" || t == "systemd-run" ||
+                     t == "loginctl")
+                add(out, "timers");
             add(out, "commands");
             break;
         case Owner::Comment:

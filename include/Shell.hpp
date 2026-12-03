@@ -13,6 +13,7 @@
 #include "model/Concept.hpp"   // s007: the teaching layer
 #include "ConceptsPage.hpp"
 #include "TeachBar.hpp"
+#include "TriggersPage.hpp"   // s008: triggers
 #include "GrimoirePage.hpp"  // s004: recipes + wizard
 #include "model/Recipe.hpp"
 #include "model/Catalog.hpp"
@@ -148,6 +149,8 @@ private:
     bool focus_is_text() const;                   // category: helper: the keyboard is in a text box (its own Ctrl+Z)
     void build_inventory_page();                  // category: zone: s002 -- load the catalog, the Inventory page
     void rescan_inventory();                      // category: helper: $PATH + distro -> m_inventory -> the page
+    void build_triggers_page();                   // category: zone: s008 -- the Triggers page
+    void on_new_trigger();                        // category: handler: s008 -- a trigger for the open script
     void build_concepts_page();                   // category: zone: s007 -- the Concepts page, mastery
     void show_concept(const std::string& id);     // category: handler: s007 -- a concept link anywhere
     void save_mastery();                          // category: helper: s007 -- mastery to disk, repaint
@@ -243,6 +246,8 @@ private:
     std::unique_ptr<ConceptsPage> m_concepts;
     std::unique_ptr<TeachBar>     m_doc_teach;
     std::string                   m_doc_revealed;   // the doc task "Explain this" was pressed for
+    // s008 -- milestone 7: triggers.
+    std::unique_ptr<TriggersPage> m_triggers_page;
 };
 
 }  // namespace mage

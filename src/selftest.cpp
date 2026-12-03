@@ -29,6 +29,7 @@
 #include "model/Run.hpp"
 #include "model/Plan.hpp"
 #include "model/Concept.hpp"
+#include "model/Trigger.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>   // getpid (s005)
@@ -1322,6 +1323,136 @@ int main() {
         check("mastery: odd values load as safe ones", odd.concepts.count("pipes") && odd.concepts.at("pipes").used == 0 &&
                                                        odd.concepts.at("pipes").said == 1 && odd.just_do_it.empty());
         fs::remove_all(fs::path(mf).parent_path());
+    }
+
+    // -- Triggers (s008): systemd user units from a trigger ------------------------
+    {
+        namespace m = mage::model;
+        namespace fs = std::filesystem;
+        check("triggers: slug", m::slug("Back up my Photos!") == "back-up-my-photos" && m::slug("¡!") == "trigger" &&
+                                m::slug("  a  b ") == "a-b");
+        m::Trigger t;
+        t.name = "Back up photos";
+        t.id = m::slug(t.name);
+        t.script = "echo hi\n";
+        check("triggers: a daily one is fine as it is", m::check_trigger(t).empty(), m::check_trigger(t));
+        auto bad = t; bad.time = "25:00";
+        auto bad2 = t; bad2.when = m::When::Every; bad2.every_minutes = 7;
+        auto bad3 = t; bad3.when = m::When::FileChanged; bad3.path = "Photos";
+        auto bad4 = t; bad4.script = "  \n";
+        auto bad5 = t; bad5.name = "two\nlines";
+        auto bad6 = t; bad6.workdir = "relative/dir";
+        auto bad7 = t; bad7.when = m::When::Weekly; bad7.weekday = "Funday";
+        check("triggers: bad times, intervals, paths, scripts, names and folders are refused in words",
+              !m::check_trigger(bad).empty() && !m::check_trigger(bad2).empty() && !m::check_trigger(bad3).empty() &&
+              !m::check_trigger(bad4).empty() && !m::check_trigger(bad5).empty() && !m::check_trigger(bad6).empty() &&
+              !m::check_trigger(bad7).empty());
+        check("triggers: systemd quoting", m::systemd_quote("a \"b\" $x 5% c\\d") == "\"a \\\"b\\\" $$x 5%% c\\\\d\"",
+              m::systemd_quote("a \"b\" $x 5% c\\d"));
+
+        // Every kind, with a hostile name and paths, through systemd-analyze.
+        const auto dir = fs::temp_directory_path() / "mage_selftest_units";
+        fs::remove_all(dir);
+        fs::create_directories(dir / "a dir 100% $HOME");
+        const std::string odd = (dir / "a dir 100% $HOME").string();
+        const std::string script_file = odd + "/my \"script\" \\ 50%.sh";
+        std::ofstream(script_file) << "echo hi\n";
+        const bool have_analyze = std::system("systemd-analyze --version >/dev/null 2>&1") == 0;
+        bool all_ok = true, cal_ok = true;
+        std::string why;
+        int n = 0;
+        std::vector<m::Trigger> kinds;
+        for (const auto w : {m::When::Every, m::When::Daily, m::When::Weekly, m::When::Calendar,
+                             m::When::FileChanged, m::When::Login}) {
+            m::Trigger k = t;
+            k.when = w;
+            k.name = "Odd \"name\" 100% $USER";
+            k.id = "odd-" + std::to_string(++n);
+            k.every_minutes = 15;
+            k.weekday = "Fri";
+            k.time = "18:30";
+            k.calendar = "Mon..Fri *-*-* 08:30:00";
+            k.path = odd;
+            k.workdir = odd;
+            if (!m::check_trigger(k).empty()) { all_ok = false; why = m::check_trigger(k); }
+            kinds.push_back(k);
+            const auto u = m::units(k, script_file, "/home/someone");
+            if (u.service_name != m::service_unit(k) || (w != m::When::Login) == u.trigger_name.empty()) {
+                all_ok = false; why = "names for " + k.id;
+            }
+            std::ofstream(dir / u.service_name) << u.service_text;
+            std::string files = "'" + (dir / u.service_name).string() + "'";
+            if (!u.trigger_name.empty()) {
+                std::ofstream(dir / u.trigger_name) << u.trigger_text;
+                files += " '" + (dir / u.trigger_name).string() + "'";
+            }
+            if (have_analyze) {
+                if (std::system(("systemd-analyze verify " + files + " >/dev/null 2>&1").c_str()) != 0) {
+                    all_ok = false; why = "verify " + k.id;
+                }
+                const auto cal = m::on_calendar(k);
+                if (!cal.empty() &&
+                    std::system(("systemd-analyze calendar '" + cal + "' >/dev/null 2>&1").c_str()) != 0) {
+                    cal_ok = false; why = cal;
+                }
+            }
+        }
+        check(std::string("triggers: every kind's units pass systemd-analyze verify") +
+                  (have_analyze ? "" : " (not installed: skipped)"), all_ok, why);
+        bool every_ok = cal_ok;
+        if (have_analyze)
+            for (const int mins : m::every_choices()) {
+                m::Trigger e = t; e.when = m::When::Every; e.every_minutes = mins;
+                if (std::system(("systemd-analyze calendar '" + m::on_calendar(e) + "' >/dev/null 2>&1").c_str()) != 0)
+                    { every_ok = false; why = m::on_calendar(e); }
+            }
+        check("triggers: every calendar Mage writes is one systemd accepts", every_ok, why);
+        check("triggers: in words",
+              m::describe(kinds[0]) == "every 15 minutes" && m::describe(kinds[2]) == "every Friday at 18:30" &&
+              m::describe(kinds[5]) == "when you log in" &&
+              m::describe([&] { auto x = t; x.when = m::When::FileChanged; x.path = "/home/s/Photos"; return x; }(), "/home/s") ==
+                  "when ~/Photos changes" &&
+              m::describe([&] { auto x = t; x.when = m::When::Every; x.every_minutes = 120; return x; }()) == "every 2 hours");
+        check("triggers: at login, the service itself is enabled; else the timer / path",
+              m::enable_unit(kinds[5]) == "mage-odd-6.service" && m::enable_unit(kinds[4]) == "mage-odd-5.path" &&
+              m::enable_unit(kinds[0]) == "mage-odd-1.timer");
+
+        const auto tf = (dir / "triggers.json").string();
+        check("triggers: none saved is none", m::load_triggers(tf).empty());
+        kinds[3].installed = true;
+        m::save_triggers(tf, kinds);
+        const auto back = m::load_triggers(tf);
+        check("triggers: round-trip", back.size() == kinds.size() && back[3].installed && back[3].calendar == kinds[3].calendar &&
+                                      back[4].path == odd && back[0].every_minutes == 15 && back[5].when == m::When::Login);
+        std::ofstream(tf) << "{\"triggers\": [{\"id\": \"../../etc\", \"when\": \"daily\"}, {\"id\": \"ok\", \"when\": \"nope\"}, 3]}";
+        check("triggers: odd entries are dropped (an id that is not a slug never names a unit)", m::load_triggers(tf).empty());
+        check("triggers: unique ids", m::unique_id("odd-1", kinds) == "odd-1-2" && m::unique_id("new", kinds) == "new" &&
+                                      m::unique_id("odd-1", kinds, "odd-1") == "odd-1");
+        const auto sh = m::parse_show("ActiveState=active\nNextElapseUSecRealtime=Thu 2026-12-03 09:00:00 UTC\nResult=\n");
+        check("triggers: systemctl show parses", sh.at("ActiveState") == "active" && sh.at("Result").empty() &&
+                                                 m::when_words("n/a").empty() && !m::when_words(sh.at("NextElapseUSecRealtime")).empty());
+        // Installing writes the script copy and the units; never someone else's unit.
+        {
+            const auto sd = (dir / "scripts").string(), ud = (dir / "units").string();
+            std::string w;
+            m::Trigger f = kinds[4];   // file changed: a .path
+            const bool wrote = m::write_trigger_files(f, sd, ud, "/home/someone", w);
+            check("triggers: install writes the script (0700) and both units",
+                  wrote && fs::exists(dir / "units" / "mage-odd-5.service") && fs::exists(dir / "units" / "mage-odd-5.path") &&
+                  (fs::status(m::script_file(f, sd)).permissions() & fs::perms::others_read) == fs::perms::none, w);
+            f.when = m::When::Daily;
+            m::write_trigger_files(f, sd, ud, "/home/someone", w);
+            check("triggers: a changed kind drops the stale unit",
+                  fs::exists(dir / "units" / "mage-odd-5.timer") && !fs::exists(dir / "units" / "mage-odd-5.path"));
+            std::ofstream(dir / "units" / "mage-mine.service") << "[Unit]\nDescription=not Mage's\n";
+            m::Trigger mine = t; mine.id = "mine";
+            check("triggers: a unit Mage did not write is never overwritten",
+                  !m::write_trigger_files(mine, sd, ud, "/home/someone", w) && !w.empty());
+            check("triggers: remove takes Mage's files away",
+                  m::remove_trigger_files(f, sd, ud, w) && !fs::exists(dir / "units" / "mage-odd-5.timer") &&
+                  !fs::exists(dir / "units" / "mage-odd-5.service") && !fs::exists(m::script_file(f, sd)));
+        }
+        fs::remove_all(dir);
     }
 
     // -- About (s006b): every linked library is credited -------------------------

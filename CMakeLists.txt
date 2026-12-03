@@ -61,6 +61,7 @@ add_library(mage_core STATIC
     # status in words, run history, the sandbox folder. docs/run-panel.md.
     src/model/Run.cpp
     src/model/Concept.cpp
+    src/model/Trigger.cpp
     # The PLANNER's GTK-free half (milestone 5, s006): the plan's JSON schema,
     # the request, and plan -> recipe, checked. docs/claude-planner.md.
     src/model/Plan.cpp
@@ -155,6 +156,9 @@ add_executable(mage
     src/ConceptsPage.cpp
     src/TeachBar.cpp
     src/PipeView.cpp
+    # s008: triggers -- the systemd seam and the Triggers page. docs/triggers.md.
+    src/Systemd.cpp
+    src/TriggersPage.cpp
 )
 target_include_directories(mage PRIVATE include ${GTKMM_INCLUDE_DIRS} ${SOUP_INCLUDE_DIRS} ${SECRET_INCLUDE_DIRS})
 target_link_libraries(mage     PRIVATE ${GTKMM_LIBRARIES} ${SOUP_LIBRARIES} ${SECRET_LIBRARIES} mage_core spdlog::spdlog)
