@@ -140,6 +140,11 @@ const std::vector<ShortcutSpec>& shortcut_registry() {
         // Doc-only: a gesture is not a GAction, but the reader still needs it.
         {"Mouse", "", {}, "Click a recent", "Open that document"},
 
+        // ── Run (s005: the run panel under the script) ───────────────────────
+        {"Run", "win.run-sandbox", {"F5"},         "", "Run the script in the sandbox"},
+        {"Run", "win.run-stop",    {"<Shift>F5"},  "", "Stop the running script"},
+        {"Run", "win.run-check",   {"F7"},         "", "Check the script (bash -n: nothing runs)"},
+
     };
     return kReg;
 }

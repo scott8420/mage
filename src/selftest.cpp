@@ -25,8 +25,10 @@
 #include "model/Inventory.hpp"
 #include "model/Script.hpp"
 #include "model/Recipe.hpp"
+#include "model/Run.hpp"
 #include <cstdio>
 #include <cstdlib>
+#include <unistd.h>   // getpid (s005)
 #include <optional>
 
 #include <algorithm>
@@ -399,7 +401,7 @@ int main() {
         for (const auto& r : core::shortcut_registry())
             for (const auto& a : da)
                 if (r.action == "win." + a && !r.accels.empty()) ++keyed;
-        check("doc actions: save, save-as, close all have keys", keyed == 3, std::to_string(keyed));
+        check("doc actions: save, save-as, close and check, run, stop all have keys", keyed == 6, std::to_string(keyed));
         bool ctrl_w = false;
         for (const auto& r : core::shortcut_registry())
             if (r.action == "win.close") ctrl_w = std::find(r.accels.begin(), r.accels.end(), "<Ctrl>w") != r.accels.end();
@@ -879,6 +881,121 @@ int main() {
                   !m::parse_grimoire(R"({"version":1,"recipes":[{"id":"r","title":"T","template":"x {{nope}}"}]})", e) &&
                   e.find("nope") != std::string::npos);
         }
+    }
+
+    // -- Run (s005, milestone 4): guardrails, exit words, history, sandbox ------
+    {
+        namespace m = mage::model;
+        namespace fs = std::filesystem;
+        const m::LexParser lp;
+        const auto whats = [&](const std::string& sc) {
+            std::string out;
+            for (const auto& d : m::dangers(sc, lp.parse(sc))) out += (out.empty() ? "" : "|") + d.what;
+            return out;
+        };
+        check("run: rm -rf is a guardrail, named with its flags", whats("rm -rf build\n") == "rm -rf", whats("rm -rf build\n"));
+        check("run: rm --recursive counts as -r", whats("rm --recursive d\n") == "rm -r");
+        check("run: plain rm still is one", whats("rm notes.txt\n") == "rm");
+        check("run: /bin/rm is rm", whats("/bin/rm x\n") == "rm");
+        check("run: sudo, and what it runs", whats("sudo rm -rf /\n") == "sudo|rm -rf", whats("sudo rm -rf /\n"));
+        check("run: dd, mkfs.ext4, shred", whats("dd if=a of=b\nmkfs.ext4 /dev/x\nshred f\n") == "dd|mkfs.ext4|shred");
+        check("run: chmod -R yes, chmod alone no", whats("chmod -R 777 .\nchmod +x a.sh\n") == "chmod -R");
+        check("run: a download piped into a shell", whats("curl -fsSL https://x.example | bash\n") == "curl | bash",
+              whats("curl -fsSL https://x.example | bash\n"));
+        check("run: ... even through sudo", whats("wget -qO- u | sudo sh\n") == "wget | sh|sudo",
+              whats("wget -qO- u | sudo sh\n"));
+        check("run: find -delete", whats("find . -name '*.o' -delete\n") == "find -delete");
+        check("run: writing onto a disk device, but not /dev/null",
+              whats("echo x > /dev/sda\necho y > /dev/null\n") == "> /dev/sda");
+        check("run: inside $( ) and if counts", whats("x=$(rm a)\nif true; then rm -r d; fi\n") == "rm|rm -r");
+        check("run: words in quotes and comments never trip it",
+              whats("echo 'rm -rf /'  # sudo rm -rf\necho \"dd shred\"\ngrep rm notes.txt\n").empty(),
+              whats("echo 'rm -rf /'  # sudo rm -rf\necho \"dd shred\"\ngrep rm notes.txt\n"));
+        check("run: the sample script is guardrail-free", whats(m::sample_script()).empty(), whats(m::sample_script()));
+        {
+            const std::string sc = "ls\nrm -rf x\n";
+            const auto d = m::dangers(sc, lp.parse(sc));
+            check("run: a guardrail spans its command word", d.size() == 1 && sc.substr(d[0].begin, d[0].end - d[0].begin) == "rm");
+        }
+#ifdef MAGE_RECIPES_FILE
+        {
+            std::ifstream f(MAGE_RECIPES_FILE);
+            std::stringstream ss; ss << f.rdbuf();
+            std::string e;
+            const auto g = m::parse_grimoire(ss.str(), e);
+            bool clean = g.has_value();
+            std::string bad;
+            if (g)
+                for (const auto& r : g->recipes) {
+                    m::Values v = m::defaults(r);
+                    for (const auto& p : r.params) if (!v.count(p.id) || v[p.id].empty()) v[p.id] = p.kind == m::ParamKind::Number ? "1" : "x";
+                    if (const auto sc = m::assemble(r, v, e); sc && !whats(*sc).empty()) { clean = false; bad = r.id + ": " + whats(*sc); }
+                }
+            check("run: no recipe trips a guardrail", clean, bad);
+        }
+#endif
+        check("run: exit words", m::exit_words(0, false, 0) == "Success (0)" &&
+                                 m::exit_words(127, false, 0) == "Command not found (127)" &&
+                                 m::exit_words(130, false, 0) == "Stopped by Ctrl+C (SIGINT) (130)" &&
+                                 m::exit_words(0, true, 9) == "Killed (SIGKILL)" &&
+                                 m::exit_words(7, false, 0) == "Failed (7)", m::exit_words(130, false, 0));
+
+        // History: newest first, capped; output capped from the front; the pump round-trips.
+        std::vector<m::RunRecord> h;
+        for (int i = 0; i < 25; ++i) {
+            m::RunRecord r;
+            r.when = 1000 + i; r.title = "t" + std::to_string(i); r.exit_code = i; r.where = "/tmp/a b";
+            r.sandbox = i % 2; r.check_only = i % 3 == 0; r.signaled = i == 24; r.signal = i == 24 ? 15 : 0; r.ms = i * 10;
+            r.output = i == 24 ? std::string(m::kMaxOutput + 500, 'x') + "THE END\n" : "out " + std::to_string(i) + "\n";
+            m::history_add(h, std::move(r));
+        }
+        check("run: history is newest first and capped", h.size() == m::kMaxHistory && h.front().title == "t24" &&
+                                                         h.back().title == "t5");
+        check("run: a long output keeps its tail", h.front().output.size() < m::kMaxOutput + 100 &&
+                                                   h.front().output.find("THE END") != std::string::npos);
+        const fs::path dir = fs::temp_directory_path() / ("mage-selftest-run-" + std::to_string(::getpid()));
+        fs::remove_all(dir);
+        const std::string file = (dir / "sub" / "history.json").string();
+        h[1].output = std::string("bad utf8 \xff\xfe here\n");
+        check("run: history saves (making its folder)", m::save_history(file, h));
+        const auto back = m::load_history(file);
+        bool same = back.size() == h.size();
+        for (std::size_t i = 0; same && i < h.size(); ++i)
+            same = back[i].when == h[i].when && back[i].title == h[i].title && back[i].where == h[i].where &&
+                   back[i].sandbox == h[i].sandbox && back[i].check_only == h[i].check_only &&
+                   back[i].exit_code == h[i].exit_code && back[i].signaled == h[i].signaled &&
+                   back[i].signal == h[i].signal && back[i].ms == h[i].ms && (i == 1 || back[i].output == h[i].output);
+        check("run: history round-trips every field", same);
+        check("run: output that is not UTF-8 still saves", back.size() > 1 && back[1].output.find("here") != std::string::npos);
+        std::ofstream(file) << "{ not json";
+        check("run: a broken history file loads as empty", m::load_history(file).empty());
+        check("run: a missing history file loads as empty", m::load_history((dir / "none.json").string()).empty());
+
+        // The sandbox: made fresh, refuses a folder it did not make, and a script really runs in it.
+        std::string why;
+        const fs::path sb = dir / "sandbox";
+        check("run: the sandbox is made", m::make_sandbox(sb.string(), why), why);
+        check("run: it holds the sample files", fs::exists(sb / "notes.txt") && fs::exists(sb / "data.csv") &&
+                                                fs::exists(sb / "server.log") && fs::exists(sb / "words.txt") &&
+                                                fs::is_directory(sb / "photos"));
+        std::ofstream(sb / "left-over.txt") << "from the last run\n";
+        check("run: making it again empties it", m::make_sandbox(sb.string(), why) && !fs::exists(sb / "left-over.txt"), why);
+        fs::create_directories(dir / "mine");
+        std::ofstream(dir / "mine" / "precious.txt") << "keep me\n";
+        check("run: a folder Mage did not make is left alone",
+              !m::make_sandbox((dir / "mine").string(), why) && fs::exists(dir / "mine" / "precious.txt"));
+        check("run: / is refused", !m::make_sandbox("/", why));
+        {
+            std::string out;
+            const std::string cmd = "cd '" + sb.string() + "' && bash -c 'grep -c TODO notes.txt; cut -d, -f2 data.csv | tail -n 1' 2>&1";
+            if (FILE* p = popen(cmd.c_str(), "r")) {
+                char b[256];
+                while (fgets(b, sizeof b, p)) out += b;
+                pclose(p);
+            }
+            check("run: a script runs in the sandbox, on its sample files", out == "2\nBoston\n", out);
+        }
+        fs::remove_all(dir);
     }
 
     std::cout << "-----------------------------------------------\n";

@@ -6,10 +6,13 @@
 //   * a legend (legend()) whose chips spotlight one owner and dim the rest;
 //   * hover: the owner and a line on what the piece does (model::explain),
 //     with the inventory's word on external apps.
+//   * s005: the guardrails (model::dangers) underlined in red, always on;
+//     hover one and it says what it can do.
 // The parsing is model::ScriptParser's; this class only paints. Colouring
 // never marks the document modified.
 #include "widgets/Widgets.hpp"
 #include "model/Script.hpp"
+#include "model/Run.hpp"
 
 #include <gtkmm/textbuffer.h>
 #include <gtkmm/texttag.h>
@@ -17,6 +20,7 @@
 #include <gtkmm/togglebutton.h>
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -34,6 +38,10 @@ public:
     Gtk::Widget& legend() { return m_legend; }
     void recolor();   // now (after a load); edits queue it themselves
 
+    // As of the last recolor (s005): the run panel asks before a run.
+    const std::vector<model::Danger>& dangers() const { return m_dangers; }
+    std::function<void()> on_recolored;   // after each recolor
+
 private:
     void queue_recolor();
     void apply_spotlight();
@@ -44,6 +52,8 @@ private:
     bool                           m_dark;
     std::unique_ptr<model::ScriptParser> m_parser;
     std::array<Glib::RefPtr<Gtk::TextTag>, model::kOwnerCount> m_tags;
+    Glib::RefPtr<Gtk::TextTag>     m_danger_tag;
+    std::vector<model::Danger>     m_dangers;
     std::array<Gtk::ToggleButton*, model::kOwnerCount> m_chips{};
     int                            m_spot = -1;   // the spotlit owner, -1 = none
     bool                           m_queued = false;

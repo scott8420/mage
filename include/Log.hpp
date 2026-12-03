@@ -14,7 +14,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 namespace mage::log {
 
-enum class Area { App, Shell, Registry, Recents, Io, Inventory };   // Inventory: s002, scan + installs
+enum class Area { App, Shell, Registry, Recents, Io, Inventory, Run };   // Inventory: s002, scan + installs
 
 // The logger for an area (may be null before init()/after shutdown -- callers
 // guard with `if (auto lg = log::get(area))`).

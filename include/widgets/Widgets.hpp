@@ -9,12 +9,14 @@
 #include <gtkmm/listbox.h>
 #include <gtkmm/menubutton.h>
 #include <gtkmm/overlay.h>
+#include <gtkmm/paned.h>
 #include <gtkmm/revealer.h>
 #include <gtkmm/scale.h>
 #include <gtkmm/scrolledwindow.h>
 #include <gtkmm/stack.h>
 #include <gtkmm/stacksidebar.h>
 #include <gtkmm/textview.h>
+#include <gtkmm/togglebutton.h>
 
 // The wrapper aliases. Widen on demand, not for symmetry (CANON). Each line is
 // the whole cost of making a GTK widget name-mandatory in Mage's app code.
@@ -28,11 +30,13 @@ using Label          = Named<Gtk::Label>;
 using ListBox        = Named<Gtk::ListBox>;
 using MenuButton     = Named<Gtk::MenuButton>;
 using Overlay        = Named<Gtk::Overlay>;
+using Paned          = Named<Gtk::Paned>;          // s005: editor over the run panel
 using Revealer       = Named<Gtk::Revealer>;
 using Scale          = Named<Gtk::Scale>;
 using ScrolledWindow = Named<Gtk::ScrolledWindow>;
 using Stack          = Named<Gtk::Stack>;
 using StackSidebar   = Named<Gtk::StackSidebar>;
 using TextView       = Named<Gtk::TextView>;   // s002: the demo document
+using ToggleButton   = Named<Gtk::ToggleButton>;   // s005: the run panel's History
 
 }  // namespace mage::widgets

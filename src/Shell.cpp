@@ -25,6 +25,7 @@ Shell::Shell()
       m_doc_scroll("shell.doc.scroll"),
       m_doc_view("shell.doc.view"),
       m_editor_box("shell.doc.editor_box", Gtk::Orientation::VERTICAL, 0),
+      m_doc_paned("shell.doc.paned", Gtk::Orientation::VERTICAL),
       m_overlay("shell.drawers.overlay"),
       m_scrim("shell.drawers.scrim", Gtk::Orientation::VERTICAL),
       m_left_tab("shell.drawers.left_tab"),

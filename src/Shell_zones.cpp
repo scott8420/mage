@@ -2,6 +2,8 @@
 #include "Log.hpp"
 #include "Look.hpp"
 #include "core/Look.hpp"
+#include <filesystem>
+#include <glibmm/miscutils.h>
 #include <gtkmm/image.h>
 #include <gtkmm/listboxrow.h>
 #include <giomm/resource.h>
@@ -196,7 +198,22 @@ void Shell::build_document_page() {  // zone: welcome | editor
     m_doc_view.set_wrap_mode(Gtk::WrapMode::NONE);   // a script's lines are its structure
     m_script = std::make_unique<ScriptView>("shell.doc.legend", m_doc_view, &m_inventory, look::enabled());
     m_editor_box.append(m_script->legend());
-    m_editor_box.append(m_doc_scroll);
+
+    // s005 -- milestone 4: the run panel under the editor, on a divider the
+    // reader can drag (docs/run-panel.md).
+    m_run = std::make_unique<RunPanel>("shell.run", m_doc_view, *m_script);
+    m_run->title = [this] { return core::doc_display_name(m_doc); };
+    m_run->set_paths((std::filesystem::path(Glib::get_user_cache_dir()) / "mage" / "sandbox").string(),
+                     (std::filesystem::path(Glib::get_user_data_dir()) / "mage" / "history.json").string());
+    m_doc_paned.set_start_child(m_doc_scroll);
+    m_doc_paned.set_end_child(*m_run);
+    m_doc_paned.set_resize_start_child(true);
+    m_doc_paned.set_resize_end_child(false);
+    m_doc_paned.set_shrink_start_child(false);
+    m_doc_paned.set_shrink_end_child(false);
+    m_doc_paned.set_position(330);
+    m_doc_paned.set_vexpand(true);
+    m_editor_box.append(m_doc_paned);
 
     m_doc_stack.set_transition_type(Gtk::StackTransitionType::CROSSFADE);
     m_doc_stack.add(m_welcome, "welcome");
@@ -247,6 +264,14 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     view->append("Hints drawer", "win.toggle-left-drawer");
     view->append("Report drawer", "win.toggle-right-drawer");
     menu->append_section(view);
+
+    // s005: the run panel's verbs, so their keys show in the menu too.
+    auto run = Gio::Menu::create();
+    run->append("Check", "win.run-check");
+    run->append("Run in sandbox", "win.run-sandbox");
+    run->append("Run in folder\u2026", "win.run-folder");
+    run->append("Stop", "win.run-stop");
+    menu->append_section(run);
 
     auto diag = Gio::Menu::create();
     diag->append("Dump registry", "win.dump-registry");

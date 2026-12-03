@@ -8,7 +8,10 @@
 namespace mage::log {
 
 namespace {
-constexpr int kAreaCount = 6;
+// One past the last Area: adding an area without bumping this read past the
+// array (s005 found it the hard way), so the assert ties the two.
+constexpr int kAreaCount = static_cast<int>(Area::Run) + 1;
+static_assert(kAreaCount == 7, "a new log::Area? add its name below and move the last one here");
 
 const char* area_name(Area a) {
     switch (a) {
@@ -18,6 +21,7 @@ const char* area_name(Area a) {
         case Area::Recents:  return "recents";
         case Area::Io:       return "io";
         case Area::Inventory: return "inventory";
+        case Area::Run:       return "run";
     }
     return "?";
 }

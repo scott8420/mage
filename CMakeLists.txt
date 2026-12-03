@@ -52,6 +52,9 @@ add_library(mage_core STATIC
     # RECIPES (milestone 3, s004): the Grimoire's spells as data, and the safe
     # assembly of their bash.
     src/model/Recipe.cpp
+    # The RUN PANEL's GTK-free half (milestone 4, s005): guardrails, exit
+    # status in words, run history, the sandbox folder. docs/run-panel.md.
+    src/model/Run.cpp
 )
 target_include_directories(mage_core PUBLIC include)
 # Vendored nlohmann/json (header-only, MIT), PRIVATE -- an implementation detail
@@ -128,6 +131,10 @@ add_executable(mage
     # s004: the Recipes page (renders model::Grimoire, assembles via the model).
     src/GrimoirePage.cpp
     src/PackageKit.cpp
+    # s005: running the script -- the Runner seam (Gio::Subprocess) and the
+    # panel under the editor (renders model::Run). docs/run-panel.md.
+    src/Runner.cpp
+    src/RunPanel.cpp
 )
 target_include_directories(mage PRIVATE include ${GTKMM_INCLUDE_DIRS})
 target_link_libraries(mage     PRIVATE ${GTKMM_LIBRARIES} mage_core spdlog::spdlog)

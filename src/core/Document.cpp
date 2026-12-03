@@ -20,7 +20,9 @@ std::string window_title(const std::string& app, const DocState& d) {
 }
 
 const std::vector<std::string>& doc_actions() {
-    static const std::vector<std::string> k = {"save", "save-as", "close"};
+    static const std::vector<std::string> k = {"save", "save-as", "close",
+        // s005: the run panel runs the open script
+        "run-check", "run-sandbox", "run-folder", "run-stop"};
     return k;
 }
 

@@ -46,6 +46,11 @@ ScriptView::ScriptView(std::string_view name, Gtk::TextView& view, const model::
         if (static_cast<model::Owner>(o) == model::Owner::Comment) tag->property_style() = Pango::Style::ITALIC;
         m_tags[static_cast<std::size_t>(o)] = tag;
     }
+    // s005: a guardrail -- rm, dd, sudo, a download piped into a shell -- gets
+    // a red wavy underline over its own colour.
+    m_danger_tag = buf->create_tag("danger");
+    m_danger_tag->property_underline() = Pango::Underline::ERROR;
+    m_danger_tag->property_underline_rgba() = Gdk::RGBA(m_dark ? "#ff6b6b" : "#e01b24");
     buf->signal_changed().connect([this] { queue_recolor(); });
 
     m_view.set_has_tooltip(true);
@@ -126,7 +131,12 @@ void ScriptView::recolor() {
         auto b = buf->get_iter_at_offset(char_of_byte[r.end]);
         buf->apply_tag(m_tags[static_cast<std::size_t>(r.owner)], a, b);
     }
+    m_dangers = model::dangers(m_text, m_runs);
+    for (const auto& d : m_dangers)
+        buf->apply_tag(m_danger_tag, buf->get_iter_at_offset(char_of_byte[d.begin]),
+                       buf->get_iter_at_offset(char_of_byte[d.end]));
     if (buf->get_modified() != was_modified) buf->set_modified(was_modified);
+    if (on_recolored) on_recolored();
 }
 
 void ScriptView::apply_spotlight() {
@@ -154,9 +164,13 @@ bool ScriptView::on_query_tooltip(int x, int y, bool keyboard, const Glib::RefPt
     }
     const int ch = it.get_offset();
     if (ch < 0 || static_cast<std::size_t>(ch) >= m_byte_of_char.size()) return false;
-    const auto* run = model::run_at(m_runs, static_cast<std::size_t>(m_byte_of_char[static_cast<std::size_t>(ch)]));
+    const auto at = static_cast<std::size_t>(m_byte_of_char[static_cast<std::size_t>(ch)]);
+    const auto* run = model::run_at(m_runs, at);
     if (!run) return false;
-    tip->set_text(model::explain(*run, m_text, m_inv));
+    std::string text = model::explain(*run, m_text, m_inv);
+    for (const auto& d : m_dangers)
+        if (at >= d.begin && at < d.end) text = "⚠ Careful: " + d.what + " " + d.why + ".\n\n" + text;
+    tip->set_text(text);
     return true;
 }
 

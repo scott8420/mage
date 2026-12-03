@@ -28,6 +28,11 @@ void Shell::bind_actions() {  // bindings: actions + recents group
     add_action("quit",          [this]() { close(); });
     add_action("toggle-left-drawer",  sigc::mem_fun(*this, &Shell::on_toggle_left_drawer));
     add_action("toggle-right-drawer", sigc::mem_fun(*this, &Shell::on_toggle_right_drawer));
+    // s005: the run panel. Greyed with the other document commands (set_closed).
+    add_action("run-check",   [this] { on_run("check"); });
+    add_action("run-sandbox", [this] { on_run("sandbox"); });
+    add_action("run-folder",  [this] { on_run("folder"); });
+    add_action("run-stop",    [this] { on_run("stop"); });
 
     // Recents: a "recents" action group with a PARAMETERISED open verb --
     // recents.open(<path>) carries each entry's path as its target, so one

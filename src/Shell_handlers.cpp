@@ -36,6 +36,7 @@ void Shell::on_new() {  // handler: a new, untitled script (s003: it starts with
         buf->end_irreversible_action();
         buf->set_modified(false);
         set_closed(false);
+        m_stack.set_visible_child("document");   // s005: from any page, like Open does
         m_doc_view.grab_focus();
         if (auto lg = log::get(log::Area::Io)) lg->info("new document");
     });
@@ -218,6 +219,17 @@ void Shell::on_open_script(const std::string& text) {  // handler
         m_doc_view.grab_focus();
         if (auto lg = log::get(log::Area::Io)) lg->info("script from a recipe ({} bytes)", text.size());
     });
+}
+
+// s005 -- milestone 4: the run panel's verbs, from the keys and the menu. They
+// bring the Script page forward so the output is in view.
+void Shell::on_run(const std::string& what) {  // handler
+    if (!m_doc.open || !m_run) return;
+    if (what == "stop") { m_run->stop(); return; }
+    m_stack.set_visible_child("document");
+    if (what == "check")        m_run->check();
+    else if (what == "sandbox") m_run->run_sandbox();
+    else if (what == "folder")  m_run->run_folder();
 }
 
 }  // namespace mage

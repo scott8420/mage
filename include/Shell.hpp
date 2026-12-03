@@ -7,6 +7,7 @@
 #include "InventoryPage.hpp"   // s002: milestone 1, the catalog x this machine
 #include "PackageKit.hpp"
 #include "ScriptView.hpp"   // s003: the editor coloured by owner
+#include "RunPanel.hpp"     // s005: Check / Run under the editor
 #include "GrimoirePage.hpp"  // s004: recipes + wizard
 #include "model/Recipe.hpp"
 #include "model/Catalog.hpp"
@@ -115,6 +116,7 @@ private:
     // s002 -- milestone 1. Install goes to PackageKit; not a journal verb.
     void on_install_tool(const std::string& tool, const std::string& package);   // category: handler
     void on_open_script(const std::string& text);   // category: handler: s004 -- a recipe's script -> a new, unsaved Script
+    void on_run(const std::string& what);        // category: handler: s005 -- F7 check, F5 sandbox, Shift+F5 stop, menu
     void on_nav(const std::string& id);          // category: handler: s002b -- a sidebar row -> its page + tint
     void sync_nav();                             // category: helper: the page showing -> the row selected + the window tint
 
@@ -171,6 +173,7 @@ private:
     widgets::ScrolledWindow m_doc_scroll;
     widgets::TextView   m_doc_view;
     widgets::Box        m_editor_box;   // s003: the legend over the editor
+    widgets::Paned      m_doc_paned;    // s005: the editor over the run panel
 
     // s046 -- the undo stone. Declaration order matters: the store before the
     // journal that holds a reference to it.
@@ -207,6 +210,9 @@ private:
     // s003 -- milestone 2. Colours m_doc_view by owner; after m_inventory,
     // which its hover reads.
     std::unique_ptr<ScriptView> m_script;
+    // s005 -- milestone 4. Runs m_doc_view's script; after m_script, whose
+    // guardrails it reads (so it is destroyed first).
+    std::unique_ptr<RunPanel> m_run;
 };
 
 }  // namespace mage

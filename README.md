@@ -19,11 +19,15 @@ them -- but learning them means years of immersion. Mage closes that gap:
 - **Triggers** -- run a script on a timer, a file change, a device plugged in,
   login.
 
-Status: **milestone 3** (s004): the Inventory page -- the catalog of console
+Status: **milestone 4** (s005): the Inventory page -- the catalog of console
 apps scanned against this machine, with Install through PackageKit; the
 Recipes page -- pick a task, fill in its inputs, and Mage writes the bash,
 explained piece by piece; and the Script page, where a script is coloured
-by who reads each piece, with hover explanations. In Rouster's dark, colourful look (`MAGE_LOOK=0` for the plain GTK shell). The
+by who reads each piece, with hover explanations, and a run panel under
+it: Check (`bash -n`), Run in a sandbox folder of sample files or in a
+folder you pick, Stop, the output with errors in red, the exit status in
+words, a history, and red guardrails (rm, dd, sudo, ...) that ask before a
+run. In Rouster's dark, colourful look (`MAGE_LOOK=0` for the plain GTK shell). The
 rest of Mage arrives milestone by milestone (see `docs/` in the workspace).
 
 ## Build & run
