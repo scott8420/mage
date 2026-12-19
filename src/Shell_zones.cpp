@@ -36,6 +36,16 @@ void Shell::build_shell() {  // zone: window + sidebar + stack
     m_logo_button.set_tooltip_text("About Mage");
     m_logo_button.set_action_name("win.about");
     header->pack_start(m_logo_button);
+    // s018b (Scott): the navigator folds away for more room, and comes back.
+    m_nav_toggle.set_icon_name("sidebar-show-symbolic");
+    m_nav_toggle.set_active(true);
+    m_nav_toggle.set_tooltip_text("Show or hide the navigator");
+    m_nav_toggle.signal_toggled().connect([this] {
+        const bool on = m_nav_toggle.get_active();
+        m_nav_pane.set_visible(on && look::enabled());
+        m_sidebar.set_visible(on && !look::enabled());
+    });
+    header->pack_start(m_nav_toggle);
 
     m_menu_button.set_icon_name("open-menu-symbolic");
     m_menu_button.set_menu_model(build_menu());

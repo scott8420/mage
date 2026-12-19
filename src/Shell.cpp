@@ -12,6 +12,7 @@ namespace mage {
 Shell::Shell()
     : m_logo_button("shell.logo_button"),
       m_menu_button("shell.menu_button"),
+      m_nav_toggle("shell.nav_toggle"),
       m_body("shell.body", Gtk::Orientation::HORIZONTAL),
       m_sidebar("shell.sidebar"),
       m_nav_pane("shell.nav.pane", Gtk::Orientation::VERTICAL, 0),

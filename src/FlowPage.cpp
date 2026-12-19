@@ -6,6 +6,7 @@
 #include <gtkmm/alertdialog.h>
 #include <gtkmm/checkbutton.h>
 #include <gtkmm/entry.h>
+#include <gtkmm/expander.h>
 #include <gtkmm/eventcontrollerkey.h>
 #include <gtkmm/textview.h>
 #include <gdk/gdkkeysyms.h>
@@ -58,7 +59,6 @@ std::string quoted(const std::string& s) { return "\u201C" + s + "\u201D"; }
 FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark)
     : widgets::Box(name, Gtk::Orientation::HORIZONTAL, 0),
       m_inv(inv),
-      m_palette("shell.flow.palette"),
       m_title("shell.flow.title"),
       m_file("shell.flow.file"),
       m_new("shell.flow.new", "New"),
@@ -89,17 +89,16 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     // ── the palette ──
     auto left = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
     left->set_margin(12);
-    left->set_size_request(250, -1);
+    // s018b (Scott: "real estate is not used well"): the palette keeps its
+    // width; set outright, because a row's hexpand would otherwise spread up
+    // to here and give the palette half of a wide window.
+    left->set_size_request(240, -1);
+    left->set_hexpand(false);
     left->append(*text_label("<b>Boxes</b>"));
-    left->append(*text_label("<small>Pick one to add it after the chosen box, wired in. Or drag a wire out of "
-                             "a box's right-hand dot and let go on empty canvas. Each box is one tool; the "
-                             "wires are pipes.</small>", "dim"));
-    m_palette.set_selection_mode(Gtk::SelectionMode::NONE);
-    m_palette.add_css_class("navigation-sidebar");
-    m_palette.signal_row_activated().connect([this](Gtk::ListBoxRow* row) {
-        for (const auto& r : m_palette_rows)
-            if (r.row == row && !r.def.empty()) { add_box(r.def); return; }
-    });
+    auto intro = text_label("<small>Pick one to add it after the chosen box, wired in. Or drag a wire out of "
+                            "a box's right-hand dot and let go on empty canvas.</small>", "dim");
+    intro->set_max_width_chars(30);
+    left->append(*intro);
     auto pal_scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
     pal_scroll->set_child(m_palette);
     pal_scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
@@ -109,7 +108,12 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     append(*Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::VERTICAL));
 
     // ── the flow ──
+    // The canvas takes the room; under it the Preview / Run row, and under
+    // that a part that folds away: the ideas, the script, the run's output.
     m_main.set_margin(16);
+    m_main.set_hexpand(true);
+    m_main.set_vexpand(true);
+    auto lower = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 10);
     auto top = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     m_title.set_placeholder_text("Name this flow");
     m_title.set_hexpand(true);
@@ -171,9 +175,8 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_canvas.add_overlay(m_wires);
     m_canvas_scroll.set_child(m_canvas);
     m_canvas_scroll.set_policy(Gtk::PolicyType::AUTOMATIC, Gtk::PolicyType::AUTOMATIC);
-    m_canvas_scroll.set_min_content_height(380);
-    m_canvas_scroll.set_propagate_natural_height(true);
-    m_canvas_scroll.set_max_content_height(640);
+    m_canvas_scroll.set_min_content_height(260);
+    m_canvas_scroll.set_vexpand(true);
     m_canvas_scroll.add_css_class("detail");
     m_main.append(m_canvas_scroll);
 
@@ -283,9 +286,9 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     };
     m_teach_bar.on_explain = [this] { m_revealed = true; sync_teaching(); };
     m_teach_bar.on_concept = [this](const std::string& id) { if (on_concept) on_concept(id); };
-    m_main.append(m_teach_bar);
+    lower->append(m_teach_bar);
 
-    m_main.append(*text_label("<b>The script Mage writes</b>"));
+    lower->append(*text_label("<b>The script Mage writes</b>"));
     m_bash.set_editable(false);
     m_bash.set_monospace(true);
     m_bash.set_cursor_visible(false);
@@ -298,7 +301,7 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_colour = std::make_unique<ScriptView>("shell.flow.legend", m_bash, m_inv, dark);
     m_colour->teaching = [this] { return explaining(); };
     m_colour->known = [this](const std::string& id) { return m_mastery && m_mastery->known(id); };
-    m_main.append(m_bash);
+    lower->append(m_bash);
 
     auto actions = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     m_preview.add_css_class("act");
@@ -311,6 +314,11 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_open_script.signal_clicked().connect([this] {
         if (!m_script.empty() && on_open_script) on_open_script(m_script);
     });
+    m_script_toggle.set_label("Script");
+    m_script_toggle.set_active(true);
+    m_script_toggle.set_tooltip_text("Show or hide the script Mage writes (and a run's output)");
+    m_script_toggle.signal_toggled().connect([this] { m_script_reveal.set_reveal_child(m_script_toggle.get_active()); });
+    actions->append(m_script_toggle);
     actions->append(m_preview);
     actions->append(m_open_script);
     // F7: run the whole flow here, branches and loops included.
@@ -355,7 +363,7 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
         if (u.rfind("concept:", 0) == 0 && on_concept) on_concept(u.substr(8));
         return true;
     }, false);
-    m_main.append(m_preview_note);
+    lower->append(m_preview_note);
 
     m_run_status.set_xalign(0.0f);
     m_run_status.set_wrap(true);
@@ -368,11 +376,10 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_run_out.add_css_class("detail");
     m_run_out.get_buffer()->create_tag("err")->property_foreground() = kRed;
     m_run_scroll.set_child(m_run_out);
-    m_run_scroll.set_min_content_height(140);
-    m_run_scroll.set_max_content_height(320);
+    m_run_scroll.set_min_content_height(100);
+    m_run_scroll.set_max_content_height(200);
     m_run_scroll.set_propagate_natural_height(true);
     m_run_scroll.set_visible(false);
-    m_main.append(m_run_scroll);
 
     // Data flow runs the stages; its own boxes stay hidden, its output lands on ours.
     m_pipe = std::make_unique<PipeView>("shell.flow.pipe");
@@ -389,10 +396,20 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     };
     m_main.append(*m_pipe);
 
-    m_scroll.set_child(m_main);
+    // The part that folds away: the script scrolls in its own space, the
+    // run's output under it, so the canvas keeps most of the window.
+    m_scroll.set_child(*lower);
     m_scroll.set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
-    m_scroll.set_hexpand(true);
-    append(m_scroll);
+    m_scroll.set_propagate_natural_height(true);
+    m_scroll.set_max_content_height(260);
+    auto folded = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 8);
+    folded->append(m_scroll);
+    folded->append(m_run_scroll);
+    m_script_reveal.set_child(*folded);
+    m_script_reveal.set_transition_type(Gtk::RevealerTransitionType::SLIDE_UP);
+    m_script_reveal.set_reveal_child(true);
+    m_main.append(m_script_reveal);
+    append(m_main);
 
     m_journal.set_selection_source([this] {
         return std::vector<std::string>{m_selected};
@@ -578,14 +595,26 @@ void FlowPage::rebuild_palette() {
         {model::NodeKind::Source, "Start with"}, {model::NodeKind::Filter, "Then"}, {model::NodeKind::Sink, "End with"},
         {model::NodeKind::Each, "Loop"}, {model::NodeKind::Step, "Do to each file"}, {model::NodeKind::Test, "Decide"}};
     for (const auto& [kind, heading] : groups) {
-        auto hrow = Gtk::make_managed<Gtk::ListBoxRow>();
-        hrow->set_activatable(false);
-        hrow->set_selectable(false);
-        auto h = text_label(std::string("<small><b>") + heading + "</b></small>", "dim");
-        h->set_margin_top(6);
-        hrow->set_child(*h);
-        m_palette.append(*hrow);
-        m_palette_rows.push_back({"", hrow});
+        // s018b (Scott): each kind is a disclosure, so the list stays short
+        // and more boxes can come; which ones are open is kept.
+        auto ex = Gtk::make_managed<Gtk::Expander>();
+        int count = 0;
+        for (const auto& d : m_lib->defs) if (d.kind == kind && !d.raw) ++count;
+        ex->set_use_markup(true);
+        ex->set_label(std::string("<b>") + heading + "</b> <span alpha=\"55%\">" + std::to_string(count) + "</span>");
+        ex->set_margin_top(4);
+        ex->set_expanded(m_palette_open.count(heading) > 0);
+        ex->property_expanded().signal_changed().connect([this, ex, h = std::string(heading)] {
+            if (ex->get_expanded()) m_palette_open.insert(h);
+            else m_palette_open.erase(h);
+        });
+        auto list = Gtk::make_managed<Gtk::ListBox>();
+        list->set_selection_mode(Gtk::SelectionMode::NONE);
+        list->add_css_class("navigation-sidebar");
+        list->signal_row_activated().connect([this](Gtk::ListBoxRow* row) {
+            for (const auto& r : m_palette_rows)
+                if (r.row == row && !r.def.empty()) { add_box(r.def); return; }
+        });
         for (const auto& d : m_lib->defs) {
             if (d.kind != kind || d.raw) continue;   // Your own command comes only from a script
             const model::Entry* e = (m_inv && !d.tool.empty()) ? m_inv->find(d.tool) : nullptr;
@@ -594,7 +623,9 @@ void FlowPage::rebuild_palette() {
             auto box = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
             auto words = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 0);
             words->set_hexpand(true);
-            words->append(*text_label(esc(d.title)));
+            auto title = text_label(esc(d.title));
+            title->set_max_width_chars(24);
+            words->append(*title);
             const std::string shows = d.kind == model::NodeKind::Test   ? "if"
                                       : d.kind == model::NodeKind::Each ? "while read"
                                       : d.tool.empty()                  ? d.tmpl.substr(0, d.tmpl.find(' '))
@@ -617,9 +648,11 @@ void FlowPage::rebuild_palette() {
             }
             row->set_child(*box);
             row->set_tooltip_text(d.what + (missing ? "\n(" + d.tool + " is not installed here.)" : ""));
-            m_palette.append(*row);
+            list->append(*row);
             m_palette_rows.push_back({d.id, row});
         }
+        ex->set_child(*list);
+        m_palette.append(*ex);
     }
 }
 
@@ -635,6 +668,8 @@ void FlowPage::rebuild_canvas() {
     const model::Flow& f = m_store.flow;
     m_empty.set_visible(f.nodes.empty());
     m_canvas_scroll.set_visible(!f.nodes.empty());
+    m_script_reveal.set_visible(!f.nodes.empty());   // nothing to show yet
+    m_script_toggle.set_visible(!f.nodes.empty());
     m_tidy.set_visible(f.nodes.size() > 1);
     for (const auto& n : f.nodes) {
         const model::NodeDef* d = m_lib ? m_lib->find(n.def) : nullptr;
@@ -1510,6 +1545,7 @@ void FlowPage::run_flow(const std::string& dir, bool sandbox) {
     m_running_box = m_each.empty() ? "*" : std::string();
     m_run_out.get_buffer()->set_text("");
     m_run_scroll.set_visible(true);
+    m_script_toggle.set_active(true);   // the output is in the part that folds
     m_run_status.set_markup("Running in " + esc(m_run_where) +
                             (m_run_total >= 0 ? ": " + std::to_string(m_run_total) + (m_run_total == 1 ? " file" : " files") + " to go"
                                               : std::string()) + "\u2026");

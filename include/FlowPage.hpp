@@ -35,11 +35,13 @@
 #include <gtkmm/drawingarea.h>
 #include <gtkmm/fixed.h>
 #include <gtkmm/overlay.h>
+#include <gtkmm/revealer.h>
 
 #include <functional>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -179,7 +181,8 @@ private:
     struct PaletteRow { std::string def; Gtk::ListBoxRow* row = nullptr; };
     std::vector<PaletteRow> m_palette_rows;
 
-    widgets::ListBox        m_palette;
+    widgets::Box            m_palette{"shell.flow.palette", Gtk::Orientation::VERTICAL, 2};   // s018b: a disclosure per kind
+    std::set<std::string>   m_palette_open{"Start with", "Then"};
     widgets::Entry          m_title;
     widgets::Label          m_file;
     widgets::Button         m_new, m_open, m_save, m_save_as;
@@ -204,6 +207,8 @@ private:
     widgets::TextView       m_bash;
     widgets::Label          m_preview_note;
     widgets::Button         m_preview, m_open_script;
+    widgets::ToggleButton   m_script_toggle{"shell.flow.script_toggle"};   // s018b: fold the script away
+    Gtk::Revealer           m_script_reveal;
     std::unique_ptr<ScriptView> m_colour;
     std::unique_ptr<PipeView>   m_pipe;
 

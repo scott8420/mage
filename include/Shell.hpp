@@ -168,6 +168,7 @@ private:
     // Titlebar: brand logo (start) + hamburger (end).
     widgets::Button     m_logo_button;   // frameless brand mark; opens About
     widgets::MenuButton m_menu_button;
+    widgets::ToggleButton m_nav_toggle;   // s018b: hide / show the navigator (Scott)
 
     // Body: sidebar | stack (each pattern is a stack page).
     widgets::Box          m_body;      // horizontal
