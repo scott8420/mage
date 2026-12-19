@@ -138,12 +138,19 @@ bool BashRunner::start(const std::vector<std::string>& argv, const std::string& 
     return true;
 }
 
+void BashRunner::pause(bool hold) {
+    if (!busy() || m_job->pgid <= 0) return;
+    if (auto lg = log::get(log::Area::Run)) lg->info("run: {} group {}", hold ? "SIGSTOP" : "SIGCONT", m_job->pgid);
+    ::kill(-m_job->pgid, hold ? SIGSTOP : SIGCONT);
+}
+
 void BashRunner::stop() {
     if (!busy() || !m_job->pgid) return;
     auto job = m_job;
     job->stopped = true;
     if (auto lg = log::get(log::Area::Run)) lg->info("run: stop -> SIGTERM to group {}", job->pgid);
     ::kill(-job->pgid, SIGTERM);
+    ::kill(-job->pgid, SIGCONT);   // a held (paused) run acts on SIGTERM only once it goes on
     job->kill_timer = Glib::signal_timeout().connect([job] {
         if (!job->finished) {
             if (auto lg = log::get(log::Area::Run)) lg->info("run: still there -> SIGKILL to group {}", job->pgid);

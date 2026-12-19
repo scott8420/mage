@@ -75,7 +75,14 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
       m_bash("shell.flow.bash"),
       m_preview_note("shell.flow.preview_note"),
       m_preview("shell.flow.preview", "Preview"),
-      m_open_script("shell.flow.open_script", "Open as script") {
+      m_open_script("shell.flow.open_script", "Open as script"),
+      m_run_sandbox("shell.flow.run_sandbox", "Run in sandbox"),
+      m_run_folder("shell.flow.run_folder", "Run in folder\u2026"),
+      m_pause("shell.flow.pause", "Pause"),
+      m_stop("shell.flow.stop", "Stop"),
+      m_run_status("shell.flow.run_status"),
+      m_run_out("shell.flow.run_out"),
+      m_run_scroll("shell.flow.run_scroll") {
     set_hexpand(true);
     set_vexpand(true);
 
@@ -306,6 +313,38 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     });
     actions->append(m_preview);
     actions->append(m_open_script);
+    // F7: run the whole flow here, branches and loops included.
+    m_runner = std::make_unique<BashRunner>();
+    m_run_sandbox.add_css_class("act");
+    m_run_sandbox.set_tooltip_text("Run the whole flow in the sandbox, a throwaway folder with sample files: "
+                                   "nothing of yours is touched");
+    m_run_sandbox.signal_clicked().connect([this] { run_flow(m_sandbox, true); });
+    m_run_folder.add_css_class("act");
+    m_run_folder.set_tooltip_text("Run the whole flow in a folder you pick (relative paths start there); "
+                                  "Mage lists the boxes that change files first");
+    m_run_folder.signal_clicked().connect([this] { run_in_folder(); });
+    m_pause.set_tooltip_text("Hold the run where it is, and let it go on");
+    m_pause.signal_clicked().connect([this] {
+        if (!m_runner->busy()) return;
+        m_paused = !m_paused;
+        m_runner->pause(m_paused);
+        if (m_paused) {
+            m_run_status.set_markup("<b>Paused.</b> Every program the flow started is held where it is "
+                                    "(<tt>SIGSTOP</tt>); Go on lets them carry on (<tt>SIGCONT</tt>).");
+        } else {
+            m_run_status.set_markup("Running in " + esc(m_run_where) + "\u2026");
+        }
+        run_buttons();
+    });
+    m_stop.add_css_class("destructive-action");
+    m_stop.set_tooltip_text("Stop the run (and every program it started)");
+    m_stop.signal_clicked().connect([this] { m_runner->stop(); });
+    auto gap = Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::VERTICAL);
+    actions->append(*gap);
+    actions->append(m_run_sandbox);
+    actions->append(m_run_folder);
+    actions->append(m_pause);
+    actions->append(m_stop);
     m_main.append(*actions);
     m_preview_note.set_xalign(0.0f);
     m_preview_note.set_wrap(true);
@@ -317,6 +356,23 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
         return true;
     }, false);
     m_main.append(m_preview_note);
+
+    m_run_status.set_xalign(0.0f);
+    m_run_status.set_wrap(true);
+    m_run_status.set_visible(false);
+    m_main.append(m_run_status);
+    m_run_out.set_editable(false);
+    m_run_out.set_cursor_visible(false);
+    m_run_out.set_monospace(true);
+    m_run_out.set_wrap_mode(Gtk::WrapMode::WORD_CHAR);
+    m_run_out.add_css_class("detail");
+    m_run_out.get_buffer()->create_tag("err")->property_foreground() = kRed;
+    m_run_scroll.set_child(m_run_out);
+    m_run_scroll.set_min_content_height(140);
+    m_run_scroll.set_max_content_height(320);
+    m_run_scroll.set_propagate_natural_height(true);
+    m_run_scroll.set_visible(false);
+    m_main.append(m_run_scroll);
 
     // Data flow runs the stages; its own boxes stay hidden, its output lands on ours.
     m_pipe = std::make_unique<PipeView>("shell.flow.pipe");
@@ -474,7 +530,9 @@ void FlowPage::offer_boxes(const std::string& from, const std::string& port, dou
         b->signal_clicked().connect([this, from, port, def = fit->id, title = fit->title, x, y] {
             hide_offer();
             std::string id;
-            const auto next = model::insert_after(m_store.flow, *m_lib, from, def, x, std::max(0.0, y - 22), &id, port);
+            // Like a mindmap: a wire pulled out to empty canvas starts a branch
+            // when the box already feeds one (a text box can feed several).
+            const auto next = model::add_branch(m_store.flow, *m_lib, from, def, x, std::max(0.0, y - 22), &id, port);
             edit("Add " + quoted(title), next, {}, true, id);
         });
         list->append(*b);
@@ -863,6 +921,8 @@ void FlowPage::repaint_cards_state() {
         const bool open = n && n->open;
         if (c.id == m_selected) c.frame->add_css_class("selected-box");
         else c.frame->remove_css_class("selected-box");
+        if (!m_running_box.empty() && (m_running_box == "*" || c.id == m_running_box)) c.frame->add_css_class("running-box");
+        else c.frame->remove_css_class("running-box");
         const std::string line = (n && d) ? model::box_line(*n, *d) : std::string();
         // Folded, a box of several lines shows its last one: the line that does the work.
         // (Your own command shows its first line instead: it may be a whole loop.)
@@ -927,6 +987,7 @@ void FlowPage::repaint_script() {
     m_bash.set_visible(!shown.empty());
     m_open_script.set_sensitive(!m_script.empty());
     m_preview.set_sensitive(!m_script.empty() && !m_sandbox.empty());
+    run_buttons();
 }
 
 bool FlowPage::explaining() const {
@@ -971,22 +1032,36 @@ void FlowPage::pick_path(const model::Param& p, Gtk::Entry* entry) {
 
 void FlowPage::preview() {
     if (!m_lib || m_sandbox.empty() || m_script.empty()) return;
-    if (model::pipeline_part(m_store.flow, *m_lib).size() < model::walk_order(m_store.flow).size()) {
-        preview_loop();
-        return;
-    }
-    // A preview never writes files: the Save boxes come off first.
-    model::Flow f = m_store.flow;
+    const bool loop = std::any_of(m_store.flow.nodes.begin(), m_store.flow.nodes.end(), [&](const model::Node& n) {
+        const auto* d = m_lib->find(n.def);
+        return d && d->kind == model::NodeKind::Each;
+    });
+    if (loop) { preview_loop(); return; }
+    // The preview follows the main line (a branch shows when the flow runs),
+    // and never writes files: the Save boxes come off.
+    const auto main_line = model::pipeline_part(m_store.flow, *m_lib);
+    const auto on_main = [&](const std::string& id) { return std::find(main_line.begin(), main_line.end(), id) != main_line.end(); };
+    model::Flow f;
+    f.title = m_store.flow.title;
     std::vector<std::string> sinks;
-    for (const auto& n : f.nodes)
-        if (const auto* d = m_lib->find(n.def); d && d->join == model::Join::Redirect) sinks.push_back(n.id);
-    for (const auto& id : sinks) f = model::stack_remove(f, *m_lib, id);
+    for (const auto& n : m_store.flow.nodes)
+        if (on_main(n.id)) {
+            const auto* d = m_lib->find(n.def);
+            if (d && d->join == model::Join::Redirect) sinks.push_back(n.id);
+            else f.nodes.push_back(n);
+        }
+    for (const auto& w : m_store.flow.wires)
+        if (f.find(w.from) && f.find(w.to)) f.wires.push_back(w);
     std::string err;
     const auto script = model::flow_script(f, *m_lib, err);
     m_preview_out.clear();
     for (const auto& id : sinks)
         m_preview_out[id] = "<span alpha=\"60%\"><i>A preview does not write files; this box saves when you run "
                             "the script.</i></span>";
+    for (const auto& n : m_store.flow.nodes)
+        if (!on_main(n.id))
+            m_preview_out[n.id] = "<span alpha=\"60%\"><i>On a branch: the preview follows the main line. "
+                                  "Run the flow to see this one.</i></span>";
     if (!script) { repaint_cards_state(); return; }
     const std::size_t at = script->rfind('\n', script->size() - 2) + 1;
     if (f.nodes.size() < 2) {
@@ -1251,6 +1326,233 @@ void FlowPage::do_save_as(std::function<void()> then) {
         } catch (const Glib::Error&) {
         }
     });
+}
+
+}  // namespace mage
+
+// ── F7: running inside Mage ─────────────────────────────────────────────────
+
+namespace mage {
+
+void FlowPage::run_buttons() {
+    const bool busy = m_runner && m_runner->busy();
+    // Pause and Stop take the Run buttons' place while a run goes (the row stays as wide).
+    m_run_sandbox.set_visible(!busy);
+    m_run_folder.set_visible(!busy);
+    m_run_sandbox.set_sensitive(!m_script.empty() && !m_sandbox.empty());
+    m_run_folder.set_sensitive(!m_script.empty());
+    m_pause.set_visible(busy);
+    m_stop.set_visible(busy);
+    m_pause.set_label(m_paused ? "Go on" : "Pause");
+    m_preview.set_sensitive(!busy && !m_script.empty() && !m_sandbox.empty());
+}
+
+std::vector<std::string> FlowPage::writing_boxes() const {
+    std::vector<std::string> out;
+    if (!m_lib) return out;
+    int k = 0;
+    for (const auto& n : m_store.flow.nodes) {
+        ++k;
+        const auto* d = m_lib->find(n.def);
+        if (!d) continue;
+        const bool writes = d->kind == model::NodeKind::Sink || d->raw ||
+                            d->tmpl.find("mkdir -p") != std::string::npos;
+        if (!writes) continue;
+        std::string what = d->title;
+        for (const auto& p : d->params)
+            if (p.kind == model::ParamKind::Save || p.kind == model::ParamKind::Folder) {
+                const auto it = n.values.find(p.id);
+                if (it != n.values.end() && !it->second.empty() && d->kind != model::NodeKind::Source)
+                    what += ": " + it->second;
+            }
+        if (d->raw) what += " (your own command: it may change anything)";
+        out.push_back(std::to_string(k) + ". " + what);
+    }
+    return out;
+}
+
+void FlowPage::run_in_folder() {
+    auto* win = dynamic_cast<Gtk::Window*>(get_root());
+    if (!win || m_script.empty()) return;
+    auto pick = Gtk::FileDialog::create();
+    pick->set_title("Run the flow in which folder?");
+    pick->select_folder(*win, [this, pick, win](const Glib::RefPtr<Gio::AsyncResult>& r) {
+        Glib::RefPtr<Gio::File> f;
+        try { f = pick->select_folder_finish(r); } catch (const Glib::Error&) { return; }
+        if (!f) return;
+        const std::string dir = f->get_path();
+        const auto writes = writing_boxes();
+        auto ask = Gtk::AlertDialog::create("Run " + quoted(display_name()) + " in " + quoted(dir) + "?");
+        std::string detail = "Relative paths in the boxes start in that folder.";
+        if (writes.empty()) {
+            detail += "\n\nNo box writes files: this flow only reads and prints.";
+        } else {
+            detail += "\n\nThese boxes change files:";
+            for (const auto& w : writes) detail += "\n\u2022 " + w;
+            detail += "\n\nThe copy, move and convert boxes do not write over a file that is already there.";
+        }
+        ask->set_detail(detail);
+        ask->set_buttons({"Cancel", "Run"});
+        ask->set_cancel_button(0);
+        ask->set_default_button(writes.empty() ? 1 : 0);
+        ask->set_modal(true);
+        ask->choose(*win, [this, ask, dir](const Glib::RefPtr<Gio::AsyncResult>& res) {
+            int answer = 0;
+            try { answer = ask->choose_finish(res); } catch (const Glib::Error&) { answer = 0; }
+            if (answer == 1) run_flow(dir, false);
+        });
+    });
+}
+
+std::optional<std::vector<std::string>> FlowPage::list_files(const std::string& cwd, std::string& errs) const {
+    const auto part = model::pipeline_part(m_store.flow, *m_lib);
+    if (part.empty()) return std::nullopt;
+    model::Flow f;
+    for (const auto& id : part) f.nodes.push_back(*m_store.flow.find(id));
+    for (const auto& w : m_store.flow.wires)
+        if (f.find(w.from) && f.find(w.to)) f.wires.push_back(w);
+    std::string err;
+    const auto script = model::flow_script(f, *m_lib, err);
+    if (!script) return std::nullopt;
+    std::string out;
+    int status = 0;
+    try {
+        Glib::spawn_sync(cwd, std::vector<std::string>{"bash", "-c", *script}, {}, Glib::SpawnFlags::SEARCH_PATH, {},
+                         &out, &errs, &status);
+    } catch (const Glib::Error& e) {
+        errs = e.what();
+        return std::nullopt;
+    }
+    std::vector<std::string> lines;
+    std::istringstream in(out);
+    for (std::string l; std::getline(in, l);) lines.push_back(l);
+    return lines;
+}
+
+void FlowPage::run_text(const std::string& text, bool is_err) {
+    auto buf = m_run_out.get_buffer();
+    if (is_err) buf->insert_with_tag(buf->end(), text, "err");
+    else        buf->insert(buf->end(), text);
+    // Keep the last ~200 000 characters: a long run should not eat memory.
+    if (buf->get_char_count() > 200000) {
+        auto cut = buf->get_iter_at_offset(buf->get_char_count() - 150000);
+        cut.forward_line();
+        buf->erase(buf->begin(), cut);
+    }
+    auto end = buf->end();
+    auto mark = buf->create_mark(end);
+    m_run_out.scroll_to(mark);
+    buf->delete_mark(mark);
+}
+
+void FlowPage::run_err_lines(const std::string& chunk) {
+    m_err_buf += chunk;
+    std::string red;
+    bool moved = false;
+    for (;;) {
+        const auto nl = m_err_buf.find('\n');
+        if (nl == std::string::npos) break;
+        const std::string line = m_err_buf.substr(0, nl);
+        m_err_buf.erase(0, nl + 1);
+        if (line.rfind("\036file ", 0) == 0) {
+            ++m_run_done;
+            const std::string file = line.substr(6);
+            const std::string of = m_run_total >= 0 ? " of " + std::to_string(m_run_total) : std::string();
+            m_run_status.set_markup("Running in " + esc(m_run_where) + ": file <b>" + std::to_string(m_run_done) + of +
+                                    "</b>, <tt>" + esc(file) + "</tt>");
+            if (!m_each.empty())
+                m_preview_out[m_each] = "<small>Working on file <b>" + std::to_string(m_run_done) + of +
+                                        "</b>\n<tt>" + esc(file) + "</tt></small>";
+            moved = true;
+        } else if (line.rfind("\036box ", 0) == 0) {
+            m_running_box = line.substr(5);
+            moved = true;
+        } else {
+            red += line + "\n";
+        }
+    }
+    if (!red.empty()) run_text(red, true);
+    if (moved) repaint_cards_state();
+}
+
+void FlowPage::run_flow(const std::string& dir, bool sandbox) {
+    if (!m_lib || m_script.empty() || dir.empty() || m_runner->busy()) return;
+    std::string err;
+    const auto script = model::flow_run_script(m_store.flow, *m_lib, err);
+    if (!script) {
+        m_run_status.set_markup("<span foreground=\"" + std::string(kRed) + "\">" + esc(err) + "</span>");
+        m_run_status.set_visible(true);
+        return;
+    }
+    if (sandbox) {
+        std::string why;
+        if (!model::make_sandbox(dir, why)) {
+            m_run_status.set_markup("<span foreground=\"" + std::string(kRed) + "\">" + esc(why) + "</span>");
+            m_run_status.set_visible(true);
+            return;
+        }
+    }
+    m_each.clear();
+    for (const auto& n : m_store.flow.nodes)
+        if (const auto* d = m_lib->find(n.def); d && d->kind == model::NodeKind::Each) { m_each = n.id; break; }
+    m_run_where = sandbox ? "the sandbox" : dir;
+    m_run_total = -1;
+    m_run_done = 0;
+    m_err_buf.clear();
+    m_paused = false;
+    m_preview_out.clear();
+    m_preview_note.set_visible(false);
+    if (!m_each.empty()) {
+        // Listing the files is quick and only reads: do it first, for "file 3 of 12".
+        std::string errs;
+        if (const auto files = list_files(dir, errs)) m_run_total = static_cast<int>(files->size());
+    }
+    m_running_box = m_each.empty() ? "*" : std::string();
+    m_run_out.get_buffer()->set_text("");
+    m_run_scroll.set_visible(true);
+    m_run_status.set_markup("Running in " + esc(m_run_where) +
+                            (m_run_total >= 0 ? ": " + std::to_string(m_run_total) + (m_run_total == 1 ? " file" : " files") + " to go"
+                                              : std::string()) + "\u2026");
+    m_run_status.set_visible(true);
+    if (auto lg = log::get(log::Area::Run)) lg->info("flow: run in {} ({} boxes)", dir, m_store.flow.nodes.size());
+    const bool ok = m_runner->start({"bash", "-c", *script, "mage-flow"}, dir,
+        [this](const std::string& chunk, bool is_err) {
+            if (is_err) run_err_lines(chunk);
+            else run_text(chunk, false);
+        },
+        [this](const RunEnd& end) { run_end(end); });
+    if (!ok) m_running_box.clear();
+    run_buttons();
+    repaint_cards_state();
+}
+
+void FlowPage::run_end(const RunEnd& end) {
+    if (!m_err_buf.empty()) { run_text(m_err_buf + "\n", true); m_err_buf.clear(); }
+    m_running_box.clear();
+    m_paused = false;
+    char secs[32];
+    std::snprintf(secs, sizeof secs, "%.1f s", static_cast<double>(end.ms) / 1000.0);
+    std::string how;
+    if (!end.failed.empty())
+        how = "<span foreground=\"" + std::string(kRed) + "\">Could not start: " + esc(end.failed) + "</span>";
+    else if (end.stopped)
+        how = "Stopped after " + std::string(secs) + ".";
+    else if (end.signaled)
+        how = "<span foreground=\"" + std::string(kRed) + "\">Ended by signal " + std::to_string(end.signal) + " after " + secs + ".</span>";
+    else if (end.exit_code == 0)
+        how = "Done in " + std::string(secs) + ", in " + esc(m_run_where) + ".";
+    else
+        how = "<span foreground=\"" + std::string(kRed) + "\">Ended with exit status " + std::to_string(end.exit_code) +
+              " after " + secs + "</span> (the red lines say why).";
+    if (!m_each.empty()) {
+        how += " The loop ran " + std::to_string(m_run_done) + (m_run_done == 1 ? " time." : " times.");
+        m_preview_out[m_each] = "<small>Ran <b>" + std::to_string(m_run_done) + (m_run_done == 1 ? " file" : " files") +
+                                "</b></small>";
+    }
+    if (m_run_out.get_buffer()->get_char_count() == 0) run_text("(nothing printed)\n", false);
+    m_run_status.set_markup(how);
+    run_buttons();
+    repaint_cards_state();
 }
 
 }  // namespace mage

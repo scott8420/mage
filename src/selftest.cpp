@@ -1893,8 +1893,8 @@ int main() {
                 std::string t;
                 g = m::add_node(g, *lib, "first-lines", 300, 300, &t);
                 g = m::connect(g, *lib, a, t);
-                check("canvas: a new wire out replaces the old one", m::chain_order(g).empty() &&
-                      std::count_if(g.wires.begin(), g.wires.end(), [&](const m::Wire& w) { return w.from == a; }) == 1);
+                check("canvas: a new wire out of a text box adds a branch (F7)", m::chain_order(g).empty() &&
+                      std::count_if(g.wires.begin(), g.wires.end(), [&](const m::Wire& w) { return w.from == a; }) == 2);
                 const auto healed = m::remove_node(f, *lib, b);
                 check("canvas: removing a middle box heals the chain", m::chain_order(healed) == std::vector<std::string>{a, c});
                 const auto cut = m::disconnect(f, a, b);
@@ -2208,6 +2208,78 @@ int main() {
                 r = m::flow_from_script("#!/usr/bin/env bash\n# Count\ncat -- 'my file.txt' | wc -l\n", 0, *lib, "Count");
                 check("from script: a quoted file name comes back unquoted in its field",
                       r.flow && val(*r.flow, "read-file", "file") == "my file.txt" && defs_of(*r.flow).back() == "count-lines", r.error);
+            }
+
+            // -- F7 (s018): branches (tee) and the run script ------------------------
+            {
+                // read words.txt -> keep "a" -> count  (main line)
+                //                \-> save all.txt      (a branch, drawn second)
+                //                \-> first 2 lines     (a branch, drawn third)
+                m::Flow f;
+                f.title = "Branches";
+                std::string r1, k1, c1, s1, h1;
+                f = m::add_node(f, *lib, "read-file", 0, 0, &r1);
+                f = m::set_value(f, r1, "file", "words.txt");
+                f = m::insert_after(f, *lib, r1, "keep-lines", 0, 0, &k1);
+                f = m::set_value(f, k1, "pattern", "a");
+                f = m::insert_after(f, *lib, k1, "count-lines", 0, 0, &c1);
+                f = m::add_branch(f, *lib, r1, "save-file", 0, 0, &s1);
+                f = m::set_value(f, s1, "file", "all.txt");
+                f = m::add_branch(f, *lib, r1, "first-lines", 0, 0, &h1);
+                f = m::set_value(f, h1, "count", "2");
+                bool blocking = false;
+                for (const auto& pr : m::check_flow(f, *lib)) blocking = blocking || pr.blocking;
+                std::string e;
+                const auto sc = m::flow_script(f, *lib, e);
+                check("branch: a text box feeds three boxes; the script tees to the branches",
+                      !blocking && sc && sc->find("exec 3>&1   # fd 3 is the screen: branches print there\ncat -- words.txt | tee -p >(cat > all.txt) >(head -n 2 >&3) | grep -- a | wc -l") != std::string::npos,
+                      sc ? *sc : e);
+                if (sc) {
+                    const auto d = base / "branch";
+                    fs::create_directories(d);
+                    std::ofstream(d / "words.txt") << "apple\nbanana\ncherry\nfig\n";
+                    std::ofstream(d / "b.sh") << *sc;
+                    std::string out;
+                    if (FILE* pp = popen(("cd '" + d.string() + "' && bash b.sh 2>&1; sleep 0.2").c_str(), "r")) {
+                        char buf[256];
+                        while (fgets(buf, sizeof buf, pp)) out += buf;
+                        pclose(pp);
+                    }
+                    std::ifstream all(d / "all.txt");
+                    std::stringstream as;
+                    as << all.rdbuf();
+                    check("branch: it runs -- every branch gets every line",
+                          as.str() == "apple\nbanana\ncherry\nfig\n" && out.find("2\n") != std::string::npos &&
+                              out.find("apple") != std::string::npos && out.find("banana") != std::string::npos,
+                          out);
+                }
+                const auto laid = m::auto_layout(f);
+                check("branch: laid out, each branch on a row of its own",
+                      laid.find(k1)->y == laid.find(r1)->y && laid.find(s1)->y > laid.find(k1)->y && laid.find(h1)->y > laid.find(s1)->y);
+                // A file wire still has one wire out: a new one replaces it.
+                std::string fa, fb, fc;
+                auto g = m::add_node({}, *lib, "files-of-type", 0, 0, &fa);
+                g = m::insert_after(g, *lib, fa, "for-each-file", 0, 0, &fb);
+                g = m::add_node(g, *lib, "for-each-file", 0, 0, &fc);
+                g = m::connect(g, *lib, fa, fc);
+                check("branch: a list of files does not branch (the new wire replaces)",
+                      std::count_if(g.wires.begin(), g.wires.end(), [&](const m::Wire& w) { return w.from == fa; }) == 1);
+                const auto healed = m::remove_node(f, *lib, k1);
+                check("branch: removing the main line's box wires its next box on", m::flow_script(healed, *lib, e).has_value() &&
+                      std::any_of(healed.wires.begin(), healed.wires.end(), [&](const m::Wire& w) { return w.from == r1 && w.to == c1; }));
+                std::string pe;
+                const auto back = m::parse_flow(m::encode_flow(f), pe);
+                check("branch: saved and read back the same", back && *back == f, pe);
+
+                // The run script: the same bash, plus progress lines on stderr inside a loop.
+                const auto lf = m::make_chain(*lib, "x", {{"files-of-type", {{"types", "txt"}}}, {"for-each-file", {}},
+                                                          {"count-lines-in", {}}});
+                const auto rs = m::flow_run_script(lf, *lib, e);
+                const auto ps = m::flow_script(lf, *lib, e);
+                check("run: the run script marks each file and each box on stderr; the shown one does not",
+                      rs && ps && rs->find("printf '\\036file %s\\n' \"$file\" >&2") != std::string::npos &&
+                          rs->find("printf '\\036box %s\\n' n3 >&2") != std::string::npos && ps->find("\\036") == std::string::npos,
+                      rs ? *rs : e);
             }
             fs::remove_all(base);
         }

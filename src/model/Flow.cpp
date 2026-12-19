@@ -217,6 +217,15 @@ const Wire* wire_in(const Flow& f, const std::string& id) {
     return nullptr;
 }
 const char* const kPorts[] = {"", "yes", "no"};
+// Every box the wire(s) out of (id, port) go to, in the order they were drawn.
+std::vector<std::string> nexts_of(const Flow& f, const std::string& id, const std::string& port) {
+    std::vector<std::string> out;
+    for (const auto& w : f.wires)
+        if (w.from == id && w.port == port) out.push_back(w.to);
+    return out;
+}
+// F7: a text output may feed more than one box (a branch: tee).
+bool can_branch(const NodeDef& d) { return d.out == WireKind::Text && d.kind != NodeKind::Test; }
 }  // namespace
 
 std::vector<std::string> out_ports(const NodeDef& d) {
@@ -227,12 +236,10 @@ std::vector<std::string> out_ports(const NodeDef& d) {
 
 std::vector<std::string> walk_order(const Flow& f) {
     if (f.nodes.empty()) return {};
-    std::set<std::pair<std::string, std::string>> outs;
     std::set<std::string> known, fed;
     for (const auto& n : f.nodes) known.insert(n.id);
-    for (const auto& w : f.wires) {
+    for (const auto& w : f.wires) {   // more than one wire out (a branch) is check_flow's to judge
         if (!known.contains(w.from) || !known.contains(w.to) || w.from == w.to) return {};
-        if (!outs.insert({w.from, w.port}).second) return {};
         if (!fed.insert(w.to).second) return {};
     }
     std::vector<std::string> starts;
@@ -248,8 +255,12 @@ std::vector<std::string> walk_order(const Flow& f) {
         todo.pop_back();
         if (!seen.insert(id).second) return {};
         order.push_back(id);
-        for (int i = 2; i >= 0; --i)   // pushed backwards: "", then yes, then no come off first
-            if (const auto nx = next_of(f, id, kPorts[i]); !nx.empty()) todo.push_back(nx);
+        for (int i = 2; i >= 0; --i) {   // pushed backwards: "" (in wire order), then yes, then no come off first
+            std::vector<std::string> kids;
+            for (const auto& w : f.wires)
+                if (w.from == id && w.port == kPorts[i]) kids.push_back(w.to);
+            for (auto k = kids.rbegin(); k != kids.rend(); ++k) todo.push_back(*k);
+        }
     }
     if (order.size() != f.nodes.size()) return {};
     return order;
@@ -271,18 +282,22 @@ namespace {
 using Piece = std::function<std::string(const Node&, const NodeDef&)>;
 
 // The loop's body: one line per box, an If as if / then / else / fi.
-std::string body_of(const Flow& f, const NodeLibrary& lib, const std::string& start, int depth, const Piece& piece) {
+// `marks` (a run inside Mage): a line on stderr before each box, so the page
+// can show which box is working ("\036box n4").
+std::string body_of(const Flow& f, const NodeLibrary& lib, const std::string& start, int depth, const Piece& piece,
+                    bool marks = false) {
     const std::string ind(static_cast<std::size_t>(depth) * 4, ' ');
     if (start.empty()) return ind + ":\n";   // nothing to do yet: bash needs a command
     std::string out;
     for (std::string id = start; !id.empty();) {
         const Node& n = *f.find(id);
         const NodeDef& d = *lib.find(n.def);
+        if (marks) out += ind + "printf '\\036box %s\\n' " + id + " >&2\n";
         if (d.kind == NodeKind::Test) {
             out += ind + "if " + piece(n, d) + "; then\n";
-            out += body_of(f, lib, next_of(f, id, "yes"), depth + 1, piece);
+            out += body_of(f, lib, next_of(f, id, "yes"), depth + 1, piece, marks);
             if (const auto no = next_of(f, id, "no"); !no.empty())
-                out += ind + "else\n" + body_of(f, lib, no, depth + 1, piece);
+                out += ind + "else\n" + body_of(f, lib, no, depth + 1, piece, marks);
             out += ind + "fi\n";
             break;
         }
@@ -304,24 +319,60 @@ std::string body_of(const Flow& f, const NodeLibrary& lib, const std::string& st
 // The whole flow: the pipeline, then (when there is one) the loop it feeds.
 // `piece` gives each box's own text -- its template for the recipe, its
 // box_line for the shape.
-std::string compile_tree(const Flow& f, const NodeLibrary& lib, const Piece& piece) {
+// A box and everything after it in the pipeline. One way on: " | next".
+// Several (a branch): " | tee -p >(branch) ... | main", the first-drawn wire
+// staying the main line; a Save box on a branch writes with >(cat > file).
+// Whether the main line from `id` ends in a Save box (so it prints nothing).
+bool ends_saved(const Flow& f, const NodeLibrary& lib, std::string id) {
+    for (auto k = nexts_of(f, id, ""); !k.empty(); k = nexts_of(f, id, "")) id = k[0];
+    const NodeDef* d = lib.find(f.find(id)->def);
+    return d && d->join == Join::Redirect;
+}
+
+std::string pipe_from(const Flow& f, const NodeLibrary& lib, const std::string& id, const Piece& piece, bool marks,
+                      std::string& loop, bool& fd3) {
+    const Node& n = *f.find(id);
+    const NodeDef& d = *lib.find(n.def);
+    if (d.kind == NodeKind::Each) {   // the pipeline ends; the loop reads it
+        loop = piece(n, d) + "\n";
+        if (marks) loop += "    printf '\\036file %s\\n' \"$file\" >&2\n";
+        loop += body_of(f, lib, next_of(f, id, ""), 1, piece, marks) + "done";
+        return {};
+    }
+    std::string out = piece(n, d);
+    const auto kids = nexts_of(f, id, "");
+    if (kids.empty()) return out;
+    const auto join = [&](const std::string& k) {
+        const NodeDef& dk = *lib.find(f.find(k)->def);
+        return dk.join == Join::Redirect ? std::string(" ") : std::string(" | ");
+    };
+    if (kids.size() > 1) {
+        out += " | tee -p";   // -p: a branch that stops early (head) does not stop the others
+        for (std::size_t i = 1; i < kids.size(); ++i) {
+            std::string sub;
+            const std::string branch = pipe_from(f, lib, kids[i], piece, marks, sub, fd3);
+            const bool sink = lib.find(f.find(kids[i])->def)->join == Join::Redirect;
+            // Inside >( ) stdout is tee's -- the main line. A branch that prints
+            // prints to fd 3, which the script points at the screen first.
+            const bool prints = !ends_saved(f, lib, kids[i]);
+            if (prints) fd3 = true;
+            out += " >(" + std::string(sink ? "cat " : "") + branch + (prints ? " >&3" : "") + ")";
+        }
+    }
+    std::string rest = pipe_from(f, lib, kids[0], piece, marks, loop, fd3);
+    if (!loop.empty() && rest.empty()) return out + " |\n" + loop;
+    return out + join(kids[0]) + rest;
+}
+
+// The whole flow: the pipeline, then (when there is one) the loop it feeds.
+std::string compile_tree(const Flow& f, const NodeLibrary& lib, const Piece& piece, bool marks = false) {
     const auto order = walk_order(f);
     if (order.empty()) return {};
-    std::string out;
-    bool first = true;
-    for (std::string id = order.front(); !id.empty(); id = next_of(f, id, "")) {
-        const Node& n = *f.find(id);
-        const NodeDef& d = *lib.find(n.def);
-        if (d.kind == NodeKind::Each) {
-            out += (first ? "" : " |\n") + piece(n, d) + "\n";
-            out += body_of(f, lib, next_of(f, id, ""), 1, piece);
-            out += "done";
-            return out;
-        }
-        if (!first) out += d.join == Join::Redirect ? " " : " | ";
-        out += piece(n, d);
-        first = false;
-    }
+    std::string loop;
+    bool fd3 = false;
+    const std::string out = pipe_from(f, lib, order.front(), piece, marks, loop, fd3);
+    if (out.empty()) return loop;   // a flow that starts with For each (check_flow refuses it)
+    if (fd3) return "exec 3>&1   # fd 3 is the screen: branches print there\n" + out;
     return out;
 }
 }  // namespace
@@ -350,7 +401,7 @@ std::vector<FlowProblem> check_flow(const Flow& f, const NodeLibrary& lib) {
             bad(w.from, "A wire out of " + box_name(*a, lib) + " must leave by its yes or its no side.");
         else if (da && da->kind != NodeKind::Test && !w.port.empty())
             bad(w.from, box_name(*a, lib) + " has only one way out.");
-        if (++outs[w.from + '\x1f' + w.port] == 2)
+        if (++outs[w.from + '\x1f' + w.port] == 2 && !(da && can_branch(*da) && w.port.empty()))
             bad(w.from, box_name(*a, lib) + " has two wires going out" +
                             (w.port.empty() ? std::string("; for now a chain has one.") : " of its " + w.port + " side."));
         if (++ins[w.to] == 2) bad(w.to, box_name(*b, lib) + " has two wires coming in; a box takes one.");
@@ -461,6 +512,14 @@ FlowResult flow_to_recipe(const Flow& f, const NodeLibrary& lib) {
 std::optional<std::string> flow_script(const Flow& f, const NodeLibrary& lib, std::string& error) {
     const auto res = flow_to_recipe(f, lib);
     if (!res.recipe) { error = res.error; return std::nullopt; }
+    return assemble(*res.recipe, defaults(*res.recipe), error);
+}
+
+std::optional<std::string> flow_run_script(const Flow& f, const NodeLibrary& lib, std::string& error) {
+    auto res = flow_to_recipe(f, lib);
+    if (!res.recipe) { error = res.error; return std::nullopt; }
+    res.recipe->tmpl = compile_tree(f, lib, [](const Node& n, const NodeDef& d) { return namespaced(d.tmpl, n.id + "."); },
+                                    true);
     return assemble(*res.recipe, defaults(*res.recipe), error);
 }
 
@@ -738,7 +797,10 @@ Flow connect(const Flow& f, const NodeLibrary& lib, const std::string& from, con
              const std::string& port) {
     if (!can_connect(f, lib, from, to, why, port)) return f;
     Flow g = f;
-    std::erase_if(g.wires, [&](const Wire& w) { return (w.from == from && w.port == port) || w.to == to; });
+    // A text output keeps its other wires (a new one is a branch); any other
+    // kind has one wire out, so the new one replaces it.
+    const bool branch = can_branch(*lib.find(f.find(from)->def));
+    std::erase_if(g.wires, [&](const Wire& w) { return (!branch && w.from == from && w.port == port) || w.to == to; });
     g.wires.push_back({from, to, *lib.find(f.find(from)->def)->out, port});
     return g;
 }
@@ -766,6 +828,20 @@ Flow insert_after(const Flow& f, const NodeLibrary& lib, const std::string& afte
     const NodeDef* dn = lib.find(def);
     const std::string on = dn && dn->kind == NodeKind::Test ? "yes" : "";
     if (!next.empty() && can_connect(g, lib, id, next, nullptr, on)) g = connect(g, lib, id, next, nullptr, on);
+    return g;
+}
+
+Flow add_branch(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& def, double x, double y,
+                std::string* new_id, const std::string& port) {
+    const Node* a = f.find(from);
+    const NodeDef* da = a ? lib.find(a->def) : nullptr;
+    if (!da || !can_branch(*da) || !port.empty() || next_of(f, from, "").empty())
+        return insert_after(f, lib, from, def, x, y, new_id, port);
+    std::string id;
+    Flow g = add_node(f, lib, def, x, y, &id);
+    if (id.empty()) return f;
+    if (new_id) *new_id = id;
+    if (can_connect(g, lib, from, id)) g = connect(g, lib, from, id);
     return g;
 }
 
@@ -854,8 +930,9 @@ Flow auto_layout(const Flow& f) {
         std::function<int(const std::string&, double, int)> lay = [&](const std::string& id, double x, int row) {
             put(id, x, 40 + row * kBranchRow);
             int last = row;
-            const std::string on = next_of(f, id, "");
-            if (!on.empty()) last = std::max(last, lay(on, x + kTileStep, row));
+            const auto ons = nexts_of(f, id, "");
+            for (std::size_t i = 0; i < ons.size(); ++i)   // a branch starts a row below what is there
+                last = std::max(last, lay(ons[i], x + kTileStep, i == 0 ? row : last + 1));
             const std::string yes = next_of(f, id, "yes"), no = next_of(f, id, "no");
             if (!yes.empty()) last = std::max(last, lay(yes, x + kTileStep, row));
             if (!no.empty()) last = std::max(last, lay(no, x + kTileStep, yes.empty() ? row : last + 1));

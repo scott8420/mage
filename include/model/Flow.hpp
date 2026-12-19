@@ -140,6 +140,10 @@ FlowResult flow_to_recipe(const Flow& f, const NodeLibrary& lib);
 
 // The bash the flow writes with its boxes' current values (assemble()).
 std::optional<std::string> flow_script(const Flow& f, const NodeLibrary& lib, std::string& error);
+// F7: the same script for a run inside Mage: inside a loop it also writes
+// "\036file PATH" and "\036box ID" lines on stderr, so the page can show
+// which file and which box are working. Never shown, never saved.
+std::optional<std::string> flow_run_script(const Flow& f, const NodeLibrary& lib, std::string& error);
 
 // JSON round-trip (*.mageflow).
 std::string            encode_flow(const Flow& f);
@@ -202,10 +206,16 @@ Flow insert_after(const Flow& f, const NodeLibrary& lib, const std::string& afte
 // now). Refused: to itself, a sink's out, a source's in, kinds that differ,
 // a wire that would close a circle.
 // `port` names the way out of an If ("yes" / "no"); "" for every other box.
+// F7: a text output may feed several boxes (a branch; the script uses tee):
+// a new wire from it is added. Any other output has one wire, which a new one replaces.
 Flow connect(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& to,
              std::string* why = nullptr, const std::string& port = "");
 bool can_connect(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& to,
                  std::string* why = nullptr, const std::string& port = "");
+// F7: a new box on a new branch from `from` (a wire dropped on empty canvas,
+// like a mindmap) -- or, where a box cannot branch, insert_after.
+Flow add_branch(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& def, double x,
+                double y, std::string* new_id = nullptr, const std::string& port = "");
 Flow disconnect(const Flow& f, const std::string& from, const std::string& to);
 // Remove a box and its wires; when it sat between two boxes whose kinds fit,
 // they are wired together (the chain heals).

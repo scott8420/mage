@@ -30,6 +30,7 @@
 #include "model/Inventory.hpp"
 #include "model/Concept.hpp"
 #include "TeachBar.hpp"
+#include "Runner.hpp"
 
 #include <gtkmm/drawingarea.h>
 #include <gtkmm/fixed.h>
@@ -117,6 +118,17 @@ private:
     void pick_path(const model::Param& p, Gtk::Entry* entry);
     void select(const std::string& id);
     void preview();
+    // F7: run the whole flow here, in the sandbox or in a folder the person
+    // picks (after a list of the boxes that change files there).
+    void run_flow(const std::string& dir, bool sandbox);
+    void run_in_folder();
+    void run_end(const RunEnd& end);
+    void run_text(const std::string& text, bool is_err);   // onto the output, stderr in red
+    void run_err_lines(const std::string& chunk);          // stderr: progress marks or red text
+    void run_buttons();
+    std::vector<std::string> writing_boxes() const;        // "4. Copy to a folder", ...
+    // The files the part before For each lists, run in `cwd` (nullopt: it could not run).
+    std::optional<std::vector<std::string>> list_files(const std::string& cwd, std::string& errs) const;
 
     void do_new();
     void do_open();
@@ -194,6 +206,20 @@ private:
     widgets::Button         m_preview, m_open_script;
     std::unique_ptr<ScriptView> m_colour;
     std::unique_ptr<PipeView>   m_pipe;
+
+    // ── F7: running inside Mage ──
+    widgets::Button         m_run_sandbox, m_run_folder, m_pause, m_stop;
+    widgets::Label          m_run_status;
+    widgets::TextView       m_run_out;
+    widgets::ScrolledWindow m_run_scroll;
+    std::unique_ptr<BashRunner> m_runner;
+    bool        m_paused = false;
+    std::string m_err_buf;        // stderr not yet ended by a newline
+    std::string m_run_where;      // "the sandbox" / the folder, for the status line
+    std::string m_each;           // the For each box of the running flow ("" = no loop)
+    int         m_run_total = -1; // files the loop will get (-1 = not known)
+    int         m_run_done = 0;   // files begun
+    std::string m_running_box;    // lit tile ("*" = every box: a plain pipeline runs at once)
 };
 
 }  // namespace mage

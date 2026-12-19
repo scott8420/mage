@@ -51,6 +51,8 @@ public:
     bool start(const std::vector<std::string>& argv, const std::string& cwd, Out out, Done done) override;
     void stop() override;
     bool busy() const override;
+    // F7: hold the run where it is (SIGSTOP to its group) or let it go on (SIGCONT).
+    void pause(bool hold);
 
     struct Job;   // one run in flight (Runner.cpp)
 private:
