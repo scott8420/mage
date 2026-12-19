@@ -126,7 +126,7 @@ std::optional<Grimoire> parse_grimoire(const std::string& text, std::string& err
         for (const auto& f : placeholders(r.tmpl, &perr)) {
             if (!pids.contains(f.p.id)) { error = who + ": template uses unknown input \"" + f.p.id + "\""; return std::nullopt; }
             for (const auto& fl : f.p.filters)
-                if (fl != "int" && fl != "sedre" && fl != "sedrep") {
+                if (fl != "int" && fl != "sedre" && fl != "sedrep" && fl != "exts") {
                     error = who + ": unknown filter \"" + fl + "\"";
                     return std::nullopt;
                 }
@@ -237,8 +237,30 @@ std::optional<std::string> assemble(const Recipe& r, const Values& in, std::stri
         if ((kind == ParamKind::File || kind == ParamKind::Folder || kind == ParamKind::Save) &&
             !val.empty() && val.front() == '-')
             val = "./" + val;
+        bool raw = false;   // a filter that writes finished bash (exts)
         for (const auto& fl : f.p.filters) {
-            if (fl == "int") {
+            if (fl == "exts") {
+                // "mp4 mkv" -> \( -iname '*.mp4' -o -iname '*.mkv' \); empty -> nothing.
+                std::vector<std::string> words;
+                std::string w;
+                for (const char c : val + " ") {
+                    if (c == ' ' || c == ',' || c == '\t') { if (!w.empty()) words.push_back(w); w.clear(); }
+                    else w += c;
+                }
+                std::string expr;
+                for (auto e : words) {
+                    while (!e.empty() && (e.front() == '*' || e.front() == '.')) e.erase(0, 1);
+                    if (e.empty()) continue;
+                    for (const char c : e)
+                        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_' && c != '-' && c != '+') {
+                            error = "\"" + f.p.id + "\": a type is letters and digits, like mp4.";
+                            return std::nullopt;
+                        }
+                    expr += (expr.empty() ? "" : " -o ") + std::string("-iname '*.") + e + "'";
+                }
+                val = expr.empty() ? std::string() : "\\( " + expr + " \\)";
+                raw = true;
+            } else if (fl == "int") {
                 if (val.empty() || val.find_first_not_of("0123456789") != std::string::npos) {
                     error = "\"" + f.p.id + "\" must be a whole number.";
                     return std::nullopt;
@@ -271,6 +293,10 @@ std::optional<std::string> assemble(const Recipe& r, const Values& in, std::stri
             } else if (!out.empty() && out.back() == ' ' && last < r.tmpl.size() && r.tmpl[last] == ' ') {
                 ++last;   // "grep {{i?-i}} x" without -i: one space, not two
             }
+        } else if (raw) {
+            if (!val.empty()) out += val;
+            else if (!out.empty() && out.back() == ' ' && (last >= r.tmpl.size() || r.tmpl[last] == ' ' || r.tmpl[last] == '\n'))
+                out.pop_back();   // nothing to add: no stray space either
         } else {
             out += safe(val);
         }

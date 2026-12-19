@@ -36,8 +36,12 @@ namespace mage::model {
 
 struct Catalog;
 
-enum class NodeKind { Source, Filter, Sink };   // where it may sit in a chain
-enum class WireKind { Text, Files };            // stdout -> stdin, or a list of paths (F4)
+// Where a box may sit. F4 adds the loop: Each ("For each file", turns a list
+// of files into one file at a time), Step (does something to "$file") and
+// Test ("If ...", with a yes and a no way out).
+enum class NodeKind { Source, Filter, Sink, Each, Step, Test };
+// stdout -> stdin; a list of paths, one per line; one file at a time ("$file").
+enum class WireKind { Text, Files, File };
 enum class Join { Pipe, Redirect };             // how a node follows the one before it
 
 // One kind of box, from nodes.json.
@@ -81,6 +85,7 @@ struct Node {
 struct Wire {
     std::string from, to;
     WireKind    kind = WireKind::Text;
+    std::string port;   // F4: "yes" / "no" out of an If; "" for every other box
     bool operator==(const Wire&) const = default;
 };
 
@@ -110,6 +115,18 @@ std::vector<FlowProblem> check_flow(const Flow& f, const NodeLibrary& lib);
 
 // The chain's node ids, first to last; empty when the flow is not one chain.
 std::vector<std::string> chain_order(const Flow& f);
+
+// F4: the flow is a tree (an If has two ways out). Its boxes from the start,
+// each If's yes side before its no side; empty when it is not one tree.
+std::vector<std::string> walk_order(const Flow& f);
+// The ways out of a box: {""} for most, {"yes", "no"} for an If, {} for a sink.
+std::vector<std::string> out_ports(const NodeDef& d);
+// The boxes before the first For each (all of them when there is no loop):
+// the pipeline part, which a preview can run as it is.
+std::vector<std::string> pipeline_part(const Flow& f, const NodeLibrary& lib);
+// The script's shape with each box's own line (box_line: empty fields in
+// CAPITALS) -- for showing a flow whose fields are not all filled yet.
+std::string flow_shape(const Flow& f, const NodeLibrary& lib);
 
 // The flow as a recipe (id "flow-<title>", category "flows"): params "n3.word",
 // labelled "3. Keep lines with a word: Word"; defaults = the boxes' values.
@@ -161,14 +178,15 @@ Flow add_node(const Flow& f, const NodeLibrary& lib, const std::string& def, dou
 // A new box wired after `after`; if `after` already fed a box and the kinds
 // fit, the new one goes in between (a -> new -> b), like a mindmap branch.
 Flow insert_after(const Flow& f, const NodeLibrary& lib, const std::string& after, const std::string& def,
-                  double x, double y, std::string* new_id = nullptr);
+                  double x, double y, std::string* new_id = nullptr, const std::string& port = "");
 // A wire from -> to. Replaces from's wire out and to's wire in (a chain for
 // now). Refused: to itself, a sink's out, a source's in, kinds that differ,
 // a wire that would close a circle.
+// `port` names the way out of an If ("yes" / "no"); "" for every other box.
 Flow connect(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& to,
-             std::string* why = nullptr);
+             std::string* why = nullptr, const std::string& port = "");
 bool can_connect(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& to,
-                 std::string* why = nullptr);
+                 std::string* why = nullptr, const std::string& port = "");
 Flow disconnect(const Flow& f, const std::string& from, const std::string& to);
 // Remove a box and its wires; when it sat between two boxes whose kinds fit,
 // they are wired together (the chain heals).
@@ -177,6 +195,7 @@ Flow move_node(const Flow& f, const std::string& id, double x, double y);
 Flow set_open(const Flow& f, const std::string& id, bool open);
 // Boxes to the right of `id`, on about its row, move `dx` further right --
 // unless there is already that much room (opening a tile makes it wider).
+// Boxes just below it in its column move down (an open tile is taller).
 Flow make_room(const Flow& f, const std::string& id, double dx);
 
 // The defs a wire of `kind` can go into (kind = nullopt: the sources).
@@ -184,7 +203,7 @@ std::vector<const NodeDef*> fits_after(const NodeLibrary& lib, std::optional<Wir
 
 // Left to right in chain order (loose boxes on a row below), for flows made
 // as a stack (F2 files, make_chain) where every box sits at x = 0.
-inline constexpr double kTileStep = 260, kTileRow = 60;
+inline constexpr double kTileStep = 260, kTileRow = 60, kBranchRow = 190, kOpenTall = 330;
 bool needs_layout(const Flow& f);
 Flow auto_layout(const Flow& f);
 

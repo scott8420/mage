@@ -201,6 +201,145 @@
         { "id": "file", "kind": "save", "label": "File", "help": "Kept; the new lines go after the old ones." }
       ],
       "template": ">> {{file}}"
+    },
+    {
+      "id": "files-of-type",
+      "title": "Files of a type in a folder",
+      "what": "The files in a folder (and below it) whose names end in the types you give, one per line.",
+      "tool": "find",
+      "concept": "globbing",
+      "kind": "source", "out": "files",
+      "params": [
+        { "id": "folder", "kind": "folder", "label": "Folder", "default": ".", "help": "Where to look; sub-folders too." },
+        { "id": "types", "kind": "text", "label": "Types", "default": "txt", "optional": true, "help": "Endings, like mp4 mkv. Empty: every file." }
+      ],
+      "template": "find {{folder}} -type f {{types|exts}}"
+    },
+    {
+      "id": "for-each-file",
+      "title": "For each file",
+      "what": "Does the boxes after it once for every file in the list. Inside the loop the file is \"$file\".",
+      "tool": "",
+      "concept": "loops",
+      "kind": "each", "in": "files", "out": "file",
+      "params": [],
+      "template": "while IFS= read -r file; do"
+    },
+    {
+      "id": "say-name",
+      "title": "Say its name",
+      "what": "Prints the file's path.",
+      "tool": "",
+      "concept": "quoting",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [],
+      "template": "printf '%s\\n' \"$file\""
+    },
+    {
+      "id": "copy-to-folder",
+      "title": "Copy it to a folder",
+      "what": "Puts a copy of the file in a folder; the folder is made if it is not there.",
+      "tool": "cp",
+      "concept": "quoting",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [
+        { "id": "folder", "kind": "folder", "label": "Folder", "help": "Where the copies go." }
+      ],
+      "template": "mkdir -p -- {{folder}} && cp -- \"$file\" {{folder}}/"
+    },
+    {
+      "id": "move-to-folder",
+      "title": "Move it to a folder",
+      "what": "Moves the file into a folder, never over a file already there.",
+      "tool": "mv",
+      "concept": "quoting",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [
+        { "id": "folder", "kind": "folder", "label": "Folder", "help": "Where the files go." }
+      ],
+      "template": "mkdir -p -- {{folder}} && mv -n -- \"$file\" {{folder}}/"
+    },
+    {
+      "id": "count-lines-in",
+      "title": "Count its lines",
+      "what": "How many lines the file has, and its name.",
+      "tool": "wc",
+      "concept": "",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [],
+      "template": "wc -l -- \"$file\""
+    },
+    {
+      "id": "count-matches-in",
+      "title": "Count lines with a pattern in it",
+      "what": "How many of the file's lines match, after its name.",
+      "tool": "grep",
+      "concept": "regex",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [
+        { "id": "pattern", "kind": "text", "label": "Pattern", "help": "A word, or a regular expression." },
+        { "id": "ignore_case", "kind": "bool", "label": "Ignore upper / lower case" }
+      ],
+      "template": "grep -c -H {{ignore_case?-i}} -- {{pattern}} \"$file\""
+    },
+    {
+      "id": "show-size",
+      "title": "Show its size",
+      "what": "The file's size, made easy to read (K, M, G), and its name.",
+      "tool": "du",
+      "concept": "",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [],
+      "template": "du -h -- \"$file\""
+    },
+    {
+      "id": "if-ends-with",
+      "title": "If its name ends with",
+      "what": "Yes when the file's name ends in this type (mp4, txt...); no when it does not.",
+      "tool": "",
+      "concept": "loops",
+      "kind": "test", "in": "file", "out": "file",
+      "params": [
+        { "id": "ending", "kind": "text", "label": "Ending", "default": "txt", "help": "The type, without the dot. Upper and lower case differ." }
+      ],
+      "template": "[[ \"$file\" == *.{{ending}} ]]"
+    },
+    {
+      "id": "if-has-pattern",
+      "title": "If it has a pattern in it",
+      "what": "Yes when some line of the file matches; no when none does.",
+      "tool": "grep",
+      "concept": "exit-codes",
+      "kind": "test", "in": "file", "out": "file",
+      "params": [
+        { "id": "pattern", "kind": "text", "label": "Pattern", "help": "A word, or a regular expression." },
+        { "id": "ignore_case", "kind": "bool", "label": "Ignore upper / lower case" }
+      ],
+      "template": "grep -q {{ignore_case?-i}} -- {{pattern}} \"$file\""
+    },
+    {
+      "id": "if-bigger-than",
+      "title": "If it is bigger than",
+      "what": "Yes when the file is bigger than this many megabytes.",
+      "tool": "stat",
+      "concept": "loops",
+      "kind": "test", "in": "file", "out": "file",
+      "params": [
+        { "id": "megabytes", "kind": "number", "label": "Megabytes", "default": "10", "help": "1 MB = 1024 x 1024 bytes." }
+      ],
+      "template": "(( $(stat -c %s -- \"$file\") > {{megabytes|int}} * 1024 * 1024 ))"
+    },
+    {
+      "id": "if-already-in",
+      "title": "If it is already in a folder",
+      "what": "Yes when a file of the same name is already in that folder.",
+      "tool": "",
+      "concept": "loops",
+      "kind": "test", "in": "file", "out": "file",
+      "params": [
+        { "id": "folder", "kind": "folder", "label": "Folder", "help": "The folder to look in." }
+      ],
+      "template": "[[ -e {{folder}}/\"${file##*/}\" ]]"
     }
   ]
 }

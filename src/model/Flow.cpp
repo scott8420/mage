@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <functional>
 #include <map>
 #include <set>
 
@@ -36,9 +37,16 @@ std::string str(const json& j, const char* key) {
 std::optional<WireKind> wire_from(const std::string& s) {
     if (s == "text")  return WireKind::Text;
     if (s == "files") return WireKind::Files;
+    if (s == "file")  return WireKind::File;
     return std::nullopt;
 }
-const char* wire_name(WireKind k) { return k == WireKind::Files ? "files" : "text"; }
+const char* wire_name(WireKind k) {
+    return k == WireKind::Files ? "files" : k == WireKind::File ? "file" : "text";
+}
+// For a person: "... gives a list of files, but ... takes text."
+const char* wire_words(WireKind k) {
+    return k == WireKind::Files ? "a list of files" : k == WireKind::File ? "one file at a time" : "text";
+}
 
 // "{{word|sedre}}" -> "{{n3.word|sedre}}": every placeholder's id gets the prefix.
 std::string namespaced(const std::string& t, const std::string& prefix) {
@@ -113,20 +121,34 @@ std::optional<NodeLibrary> parse_node_library(const std::string& text, const Cat
         if (kind == "source") d.kind = NodeKind::Source;
         else if (kind == "filter") d.kind = NodeKind::Filter;
         else if (kind == "sink") d.kind = NodeKind::Sink;
-        else { error = who + ": kind must be source, filter or sink"; return std::nullopt; }
+        else if (kind == "each") d.kind = NodeKind::Each;
+        else if (kind == "step") d.kind = NodeKind::Step;
+        else if (kind == "test") d.kind = NodeKind::Test;
+        else { error = who + ": kind must be source, filter, sink, each, step or test"; return std::nullopt; }
         const std::string in = str(nj, "in"), out = str(nj, "out");
         if (!in.empty() && !(d.in = wire_from(in))) { error = who + ": \"in\" must be text or files"; return std::nullopt; }
         if (!out.empty() && !(d.out = wire_from(out))) { error = who + ": \"out\" must be text or files"; return std::nullopt; }
         if (d.kind == NodeKind::Source && (d.in || !d.out)) { error = who + ": a source has an out and no in"; return std::nullopt; }
         if (d.kind == NodeKind::Filter && (!d.in || !d.out)) { error = who + ": a filter has an in and an out"; return std::nullopt; }
         if (d.kind == NodeKind::Sink && (!d.in || d.out)) { error = who + ": a sink has an in and no out"; return std::nullopt; }
+        if (d.kind == NodeKind::Each && (d.in != WireKind::Files || d.out != WireKind::File)) {
+            error = who + ": a For each takes files and gives one file"; return std::nullopt;
+        }
+        if ((d.kind == NodeKind::Step || d.kind == NodeKind::Test) && (d.in != WireKind::File || d.out != WireKind::File)) {
+            error = who + ": a step or an If takes one file and gives one file"; return std::nullopt;
+        }
+        if (d.kind != NodeKind::Step && d.kind != NodeKind::Test &&
+            (d.in == WireKind::File || (d.out == WireKind::File && d.kind != NodeKind::Each))) {
+            error = who + ": only a For each gives one file at a time"; return std::nullopt;
+        }
 
         const std::string join = str(nj, "join");
         if (join == "redirect") d.join = Join::Redirect;
         else if (join.empty() || join == "pipe") d.join = Join::Pipe;
         else { error = who + ": join must be pipe or redirect"; return std::nullopt; }
         if (d.join == Join::Redirect && d.kind != NodeKind::Sink) { error = who + ": only a sink joins by redirect"; return std::nullopt; }
-        if (d.tool.empty() && d.join != Join::Redirect) { error = who + " names no tool"; return std::nullopt; }
+        const bool builtin_ok = d.kind == NodeKind::Each || d.kind == NodeKind::Step || d.kind == NodeKind::Test;
+        if (d.tool.empty() && d.join != Join::Redirect && !builtin_ok) { error = who + " names no tool"; return std::nullopt; }
         if (!d.tool.empty() && cat && !cat->tool(d.tool)) {
             error = who + ": tool \"" + d.tool + "\" is not in the catalog";
             return std::nullopt;
@@ -174,6 +196,120 @@ std::vector<std::string> chain_order(const Flow& f) {
     return order;
 }
 
+// ── F4: the tree ────────────────────────────────────────────────────────────
+
+namespace {
+// Where the wire out of (id, port) goes; "" when nowhere.
+std::string next_of(const Flow& f, const std::string& id, const std::string& port) {
+    for (const auto& w : f.wires)
+        if (w.from == id && w.port == port) return w.to;
+    return {};
+}
+const Wire* wire_in(const Flow& f, const std::string& id) {
+    for (const auto& w : f.wires) if (w.to == id) return &w;
+    return nullptr;
+}
+const char* const kPorts[] = {"", "yes", "no"};
+}  // namespace
+
+std::vector<std::string> out_ports(const NodeDef& d) {
+    if (!d.out) return {};
+    if (d.kind == NodeKind::Test) return {"yes", "no"};
+    return {""};
+}
+
+std::vector<std::string> walk_order(const Flow& f) {
+    if (f.nodes.empty()) return {};
+    std::set<std::pair<std::string, std::string>> outs;
+    std::set<std::string> known, fed;
+    for (const auto& n : f.nodes) known.insert(n.id);
+    for (const auto& w : f.wires) {
+        if (!known.contains(w.from) || !known.contains(w.to) || w.from == w.to) return {};
+        if (!outs.insert({w.from, w.port}).second) return {};
+        if (!fed.insert(w.to).second) return {};
+    }
+    std::vector<std::string> starts;
+    for (const auto& n : f.nodes)
+        if (!fed.contains(n.id)) starts.push_back(n.id);
+    if (starts.size() != 1) return {};
+    std::vector<std::string> order;
+    std::set<std::string> seen;
+    // Depth first; one box in each, so a box seen twice means a circle.
+    std::vector<std::string> todo{starts[0]};
+    while (!todo.empty()) {
+        const std::string id = todo.back();
+        todo.pop_back();
+        if (!seen.insert(id).second) return {};
+        order.push_back(id);
+        for (int i = 2; i >= 0; --i)   // pushed backwards: "", then yes, then no come off first
+            if (const auto nx = next_of(f, id, kPorts[i]); !nx.empty()) todo.push_back(nx);
+    }
+    if (order.size() != f.nodes.size()) return {};
+    return order;
+}
+
+std::vector<std::string> pipeline_part(const Flow& f, const NodeLibrary& lib) {
+    const auto order = walk_order(f);
+    if (order.empty()) return {};
+    std::vector<std::string> out;
+    for (std::string id = order.front(); !id.empty(); id = next_of(f, id, "")) {
+        const NodeDef* d = lib.find(f.find(id)->def);
+        if (!d || d->kind == NodeKind::Each) break;
+        out.push_back(id);
+    }
+    return out;
+}
+
+namespace {
+using Piece = std::function<std::string(const Node&, const NodeDef&)>;
+
+// The loop's body: one line per box, an If as if / then / else / fi.
+std::string body_of(const Flow& f, const NodeLibrary& lib, const std::string& start, int depth, const Piece& piece) {
+    const std::string ind(static_cast<std::size_t>(depth) * 4, ' ');
+    if (start.empty()) return ind + ":\n";   // nothing to do yet: bash needs a command
+    std::string out;
+    for (std::string id = start; !id.empty();) {
+        const Node& n = *f.find(id);
+        const NodeDef& d = *lib.find(n.def);
+        if (d.kind == NodeKind::Test) {
+            out += ind + "if " + piece(n, d) + "; then\n";
+            out += body_of(f, lib, next_of(f, id, "yes"), depth + 1, piece);
+            if (const auto no = next_of(f, id, "no"); !no.empty())
+                out += ind + "else\n" + body_of(f, lib, no, depth + 1, piece);
+            out += ind + "fi\n";
+            break;
+        }
+        out += ind + piece(n, d) + "\n";
+        id = next_of(f, id, "");
+    }
+    return out;
+}
+
+// The whole flow: the pipeline, then (when there is one) the loop it feeds.
+// `piece` gives each box's own text -- its template for the recipe, its
+// box_line for the shape.
+std::string compile_tree(const Flow& f, const NodeLibrary& lib, const Piece& piece) {
+    const auto order = walk_order(f);
+    if (order.empty()) return {};
+    std::string out;
+    bool first = true;
+    for (std::string id = order.front(); !id.empty(); id = next_of(f, id, "")) {
+        const Node& n = *f.find(id);
+        const NodeDef& d = *lib.find(n.def);
+        if (d.kind == NodeKind::Each) {
+            out += (first ? "" : " |\n") + piece(n, d) + "\n";
+            out += body_of(f, lib, next_of(f, id, ""), 1, piece);
+            out += "done";
+            return out;
+        }
+        if (!first) out += d.join == Join::Redirect ? " " : " | ";
+        out += piece(n, d);
+        first = false;
+    }
+    return out;
+}
+}  // namespace
+
 std::vector<FlowProblem> check_flow(const Flow& f, const NodeLibrary& lib) {
     std::vector<FlowProblem> out;
     const auto bad = [&](const std::string& node, std::string words) { out.push_back({node, std::move(words), true}); };
@@ -192,22 +328,28 @@ std::vector<FlowProblem> check_flow(const Flow& f, const NodeLibrary& lib) {
         const Node* b = f.find(w.to);
         if (!a || !b) { bad(a ? w.from : w.to, "A wire goes to a box that is not there."); continue; }
         if (w.from == w.to) { bad(w.from, box_name(*a, lib) + " is wired to itself."); continue; }
-        if (++outs[w.from] == 2) bad(w.from, box_name(*a, lib) + " has two wires going out; for now a chain has one.");
-        if (++ins[w.to] == 2) bad(w.to, box_name(*b, lib) + " has two wires coming in; a box takes one.");
         const NodeDef* da = lib.find(a->def);
         const NodeDef* db = lib.find(b->def);
+        if (da && da->kind == NodeKind::Test && w.port != "yes" && w.port != "no")
+            bad(w.from, "A wire out of " + box_name(*a, lib) + " must leave by its yes or its no side.");
+        else if (da && da->kind != NodeKind::Test && !w.port.empty())
+            bad(w.from, box_name(*a, lib) + " has only one way out.");
+        if (++outs[w.from + '\x1f' + w.port] == 2)
+            bad(w.from, box_name(*a, lib) + " has two wires going out" +
+                            (w.port.empty() ? std::string("; for now a chain has one.") : " of its " + w.port + " side."));
+        if (++ins[w.to] == 2) bad(w.to, box_name(*b, lib) + " has two wires coming in; a box takes one.");
         if (!da || !db) continue;
         if (!da->out) bad(w.from, box_name(*a, lib) + " is the end of a chain; nothing can come after it.");
         if (!db->in) bad(w.to, box_name(*b, lib) + " is a source; it can only come first.");
         if (da->out && db->in && *da->out != *db->in)
-            bad(w.to, box_name(*a, lib) + " gives " + wire_name(*da->out) + ", but " + box_name(*b, lib) +
-                          " takes " + wire_name(*db->in) + ".");
+            bad(w.to, box_name(*a, lib) + " gives " + wire_words(*da->out) + ", but " + box_name(*b, lib) +
+                          " takes " + wire_words(*db->in) + ".");
         else if (da->out && w.kind != *da->out)
             bad(w.to, "The wire into " + box_name(*b, lib) + " carries the wrong kind of data.");
     }
     if (!out.empty()) return out;
 
-    const auto order = chain_order(f);
+    const auto order = walk_order(f);
     if (order.empty()) {
         const bool all_fed = std::all_of(f.nodes.begin(), f.nodes.end(), [&](const Node& n) { return ins[n.id] > 0; });
         bad("", all_fed ? "The wires go round in a circle; a chain needs a start."
@@ -236,7 +378,12 @@ std::vector<FlowProblem> check_flow(const Flow& f, const NodeLibrary& lib) {
     }
     for (const auto& id : order) {
         const Node& n = *f.find(id);
-        for (const auto& p : lib.find(n.def)->params)
+        const NodeDef& d = *lib.find(n.def);
+        if (d.kind == NodeKind::Each && next_of(f, id, "").empty())
+            out.push_back({id, box_name(n, lib) + " has nothing after it yet: wire in what to do to each file.", false});
+        if (d.kind == NodeKind::Test && next_of(f, id, "yes").empty() && next_of(f, id, "no").empty())
+            out.push_back({id, box_name(n, lib) + " has nothing on its yes or its no side yet.", false});
+        for (const auto& p : d.params)
             if (!p.optional && value_of(n, p).empty())
                 out.push_back({id, box_name(n, lib) + ": \"" + p.label + "\" is empty.", false});
     }
@@ -256,15 +403,13 @@ FlowResult flow_to_recipe(const Flow& f, const NodeLibrary& lib) {
         if (c == '\n' || c == '\r') c = ' ';
     r.id = "flow-" + slug(r.title);
     r.category = "flows";
-    std::string line, intent;
+    std::string intent;
     int step = 0;
-    for (const auto& id : chain_order(f)) {
+    for (const auto& id : walk_order(f)) {
         const Node& n = *f.find(id);
         const NodeDef& d = *lib.find(n.def);
         ++step;
         const std::string prefix = n.id + ".";
-        if (!line.empty()) line += d.join == Join::Redirect ? " " : " | ";
-        line += namespaced(d.tmpl, prefix);
         intent += intent.empty() ? d.title : ", then " + lower_first(d.title);
         if (!d.tool.empty() && std::find(r.tools.begin(), r.tools.end(), d.tool) == r.tools.end())
             r.tools.push_back(d.tool);
@@ -277,7 +422,7 @@ FlowResult flow_to_recipe(const Flow& f, const NodeLibrary& lib) {
         }
     }
     r.intent = intent + ".";
-    r.tmpl = line;
+    r.tmpl = compile_tree(f, lib, [](const Node& n, const NodeDef& d) { return namespaced(d.tmpl, n.id + "."); });
 
     std::string err;
     const auto g = parse_grimoire(encode_grimoire({r}), err);
@@ -303,6 +448,16 @@ std::optional<std::string> flow_script(const Flow& f, const NodeLibrary& lib, st
     return assemble(*res.recipe, defaults(*res.recipe), error);
 }
 
+std::string flow_shape(const Flow& f, const NodeLibrary& lib) {
+    for (const auto& n : f.nodes)
+        if (!lib.find(n.def)) return {};
+    const std::string body = compile_tree(f, lib, [](const Node& n, const NodeDef& d) { return box_line(n, d); });
+    if (body.empty()) return {};
+    std::string title = f.title.empty() ? "Untitled flow" : f.title;
+    for (auto& c : title) if (c == '\n' || c == '\r') c = ' ';
+    return "#!/usr/bin/env bash\n# " + title + "\n" + body + "\n";
+}
+
 // ── JSON ────────────────────────────────────────────────────────────────────
 
 std::string encode_flow(const Flow& f) {
@@ -314,7 +469,11 @@ std::string encode_flow(const Flow& f) {
         j["nodes"].push_back({{"id", n.id}, {"def", n.def}, {"values", vals}, {"x", n.x}, {"y", n.y}, {"note", n.note}, {"open", n.open}});
     }
     for (const auto& w : f.wires)
-        j["wires"].push_back({{"from", w.from}, {"to", w.to}, {"kind", wire_name(w.kind)}});
+    {
+        ojson wj = {{"from", w.from}, {"to", w.to}, {"kind", wire_name(w.kind)}};
+        if (!w.port.empty()) wj["port"] = w.port;
+        j["wires"].push_back(wj);
+    }
     return j.dump(2);
 }
 
@@ -352,6 +511,8 @@ std::optional<Flow> parse_flow(const std::string& text, std::string& error) {
             const auto k = wire_from(str(wj, "kind").empty() ? "text" : str(wj, "kind"));
             if (w.from.empty() || w.to.empty() || !k) { error = "A wire in the flow file is not readable."; return std::nullopt; }
             w.kind = *k;
+            w.port = str(wj, "port");
+            if (!w.port.empty() && w.port != "yes" && w.port != "no") { error = "A wire in the flow file has an unknown side."; return std::nullopt; }
             f.wires.push_back(std::move(w));
         }
     return f;
@@ -480,7 +641,7 @@ std::vector<std::size_t> preview_stages(const Flow& f, const NodeLibrary& lib) {
     std::vector<std::size_t> out;
     std::size_t stage = 0;
     bool first = true;
-    for (const auto& id : chain_order(f)) {
+    for (const auto& id : pipeline_part(f, lib)) {
         const NodeDef* d = lib.find(f.find(id)->def);
         if (!first && !(d && d->join == Join::Redirect)) ++stage;
         first = false;
@@ -491,16 +652,6 @@ std::vector<std::size_t> preview_stages(const Flow& f, const NodeLibrary& lib) {
 
 // ── F3: the canvas ──────────────────────────────────────────────────────────
 
-namespace {
-const Wire* wire_out(const Flow& f, const std::string& id) {
-    for (const auto& w : f.wires) if (w.from == id) return &w;
-    return nullptr;
-}
-const Wire* wire_in(const Flow& f, const std::string& id) {
-    for (const auto& w : f.wires) if (w.to == id) return &w;
-    return nullptr;
-}
-}  // namespace
 
 Flow add_node(const Flow& f, const NodeLibrary& lib, const std::string& def, double x, double y, std::string* new_id) {
     const NodeDef* d = lib.find(def);
@@ -517,7 +668,8 @@ Flow add_node(const Flow& f, const NodeLibrary& lib, const std::string& def, dou
     return g;
 }
 
-bool can_connect(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& to, std::string* why) {
+bool can_connect(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& to, std::string* why,
+                 const std::string& port) {
     const auto no = [&](const std::string& w) { if (why) *why = w; return false; };
     const Node* a = f.find(from);
     const Node* b = f.find(to);
@@ -527,24 +679,33 @@ bool can_connect(const Flow& f, const NodeLibrary& lib, const std::string& from,
     const NodeDef* db = lib.find(b->def);
     if (!da || !db) return no("Mage does not know one of these boxes.");
     if (!da->out) return no(box_name(*a, lib) + " is the end of a chain; nothing comes out of it.");
+    if (da->kind == NodeKind::Test && port != "yes" && port != "no")
+        return no("Wire " + box_name(*a, lib) + " from its yes side or its no side.");
+    if (da->kind != NodeKind::Test && !port.empty()) return no(box_name(*a, lib) + " has only one way out.");
     if (!db->in) return no(box_name(*b, lib) + " is a source; nothing goes into it.");
     if (*da->out != *db->in)
-        return no(box_name(*a, lib) + " gives " + wire_name(*da->out) + ", but " + box_name(*b, lib) + " takes " +
-                  wire_name(*db->in) + ".");
-    // A circle: walking on from `to` reaches `from`.
+        return no(box_name(*a, lib) + " gives " + wire_words(*da->out) + ", but " + box_name(*b, lib) + " takes " +
+                  wire_words(*db->in) + ".");
+    // A circle: some box downstream of `to` is `from`.
     std::set<std::string> seen;
-    for (const Wire* w = wire_out(f, to); w; w = wire_out(f, w->to)) {
-        if (w->to == from) return no("That wire would make a circle.");
-        if (!seen.insert(w->to).second) break;
+    std::vector<std::string> todo{to};
+    while (!todo.empty()) {
+        const std::string id = todo.back();
+        todo.pop_back();
+        if (id == from) return no("That wire would make a circle.");
+        if (!seen.insert(id).second) continue;
+        for (const auto& w : f.wires)
+            if (w.from == id) todo.push_back(w.to);
     }
     return true;
 }
 
-Flow connect(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& to, std::string* why) {
-    if (!can_connect(f, lib, from, to, why)) return f;
+Flow connect(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& to, std::string* why,
+             const std::string& port) {
+    if (!can_connect(f, lib, from, to, why, port)) return f;
     Flow g = f;
-    std::erase_if(g.wires, [&](const Wire& w) { return w.from == from || w.to == to; });
-    g.wires.push_back({from, to, *lib.find(f.find(from)->def)->out});
+    std::erase_if(g.wires, [&](const Wire& w) { return (w.from == from && w.port == port) || w.to == to; });
+    g.wires.push_back({from, to, *lib.find(f.find(from)->def)->out, port});
     return g;
 }
 
@@ -555,27 +716,37 @@ Flow disconnect(const Flow& f, const std::string& from, const std::string& to) {
 }
 
 Flow insert_after(const Flow& f, const NodeLibrary& lib, const std::string& after, const std::string& def,
-                  double x, double y, std::string* new_id) {
+                  double x, double y, std::string* new_id, const std::string& port_in) {
     std::string id;
     Flow g = add_node(f, lib, def, x, y, &id);
     if (id.empty()) return f;
     if (new_id) *new_id = id;
-    const Wire* old = wire_out(g, after);
-    const std::string next = old ? old->to : std::string();
-    if (!can_connect(g, lib, after, id)) return g;   // placed, not wired
-    g = connect(g, lib, after, id);
-    if (!next.empty() && can_connect(g, lib, id, next)) g = connect(g, lib, id, next);
+    std::string port = port_in;
+    if (const Node* a = f.find(after); a && port.empty())
+        if (const NodeDef* da = lib.find(a->def); da && da->kind == NodeKind::Test)
+            port = next_of(f, after, "yes").empty() || !next_of(f, after, "no").empty() ? "yes" : "no";
+    const std::string next = next_of(g, after, port);
+    if (!can_connect(g, lib, after, id, nullptr, port)) return g;   // placed, not wired
+    g = connect(g, lib, after, id, nullptr, port);
+    // What it pushed aside hangs on after it (an If passes it on by yes).
+    const NodeDef* dn = lib.find(def);
+    const std::string on = dn && dn->kind == NodeKind::Test ? "yes" : "";
+    if (!next.empty() && can_connect(g, lib, id, next, nullptr, on)) g = connect(g, lib, id, next, nullptr, on);
     return g;
 }
 
 Flow remove_node(const Flow& f, const NodeLibrary& lib, const std::string& id) {
     const Wire* in = wire_in(f, id);
-    const Wire* out = wire_out(f, id);
-    const std::string prev = in ? in->from : std::string(), next = out ? out->to : std::string();
+    const std::string prev = in ? in->from : std::string(), prev_port = in ? in->port : std::string();
+    std::vector<std::string> nexts;
+    for (const auto& w : f.wires)
+        if (w.from == id) nexts.push_back(w.to);
     Flow g = f;
     std::erase_if(g.nodes, [&](const Node& n) { return n.id == id; });
     std::erase_if(g.wires, [&](const Wire& w) { return w.from == id || w.to == id; });
-    if (!prev.empty() && !next.empty() && can_connect(g, lib, prev, next)) g = connect(g, lib, prev, next);
+    // The chain heals when there was one way on; an If with both sides wired leaves them loose.
+    if (!prev.empty() && nexts.size() == 1 && can_connect(g, lib, prev, nexts[0], nullptr, prev_port))
+        g = connect(g, lib, prev, nexts[0], nullptr, prev_port);
     return g;
 }
 
@@ -601,11 +772,22 @@ Flow make_room(const Flow& f, const std::string& id, double dx) {
     for (const auto& n : f.nodes)
         if (n.id != id && n.x > me->x && std::abs(n.y - me->y) < 200) nearest = std::min(nearest, n.x);
     const double need = me->x + kTileStep + dx;
-    if (nearest >= need) return f;
-    const double shift = need - nearest;
     Flow g = f;
-    for (auto& n : g.nodes)
-        if (n.id != id && n.x > me->x && std::abs(n.y - me->y) < 200) n.x += shift;
+    if (nearest < need) {
+        const double shift = need - nearest;
+        for (auto& n : g.nodes)
+            if (n.id != id && n.x > me->x && std::abs(n.y - me->y) < 200) n.x += shift;
+    }
+    // An open tile is taller too: a box just below it, in its column (an If's
+    // no side), moves down out of the way.
+    double below = 1e18;
+    for (const auto& n : g.nodes)
+        if (n.id != id && n.y > me->y && std::abs(n.x - me->x) < kTileStep / 2) below = std::min(below, n.y);
+    if (below < me->y + kOpenTall) {
+        const double down = me->y + kOpenTall - below;
+        for (auto& n : g.nodes)
+            if (n.id != id && n.y >= below && n.x > me->x - kTileStep / 2) n.y += down;
+    }
     return g;
 }
 
@@ -625,15 +807,35 @@ bool needs_layout(const Flow& f) {
 
 Flow auto_layout(const Flow& f) {
     Flow g = f;
-    auto order = chain_order(f);
-    std::set<std::string> placed(order.begin(), order.end());
-    double x = 40;
-    for (const auto& id : order)
+    std::set<std::string> placed;
+    const auto put = [&](const std::string& id, double x, double y) {
         for (auto& n : g.nodes)
-            if (n.id == id) { n.x = x; n.y = 40; x += kTileStep; }
+            if (n.id == id) { n.x = x; n.y = y; }
+        placed.insert(id);
+    };
+    int rows = 0;
+    const auto order = walk_order(f);
+    if (!order.empty()) {
+        // Left to right along each way; an If's no side starts a row below its yes side.
+        std::function<int(const std::string&, double, int)> lay = [&](const std::string& id, double x, int row) {
+            put(id, x, 40 + row * kBranchRow);
+            int last = row;
+            const std::string on = next_of(f, id, "");
+            if (!on.empty()) last = std::max(last, lay(on, x + kTileStep, row));
+            const std::string yes = next_of(f, id, "yes"), no = next_of(f, id, "no");
+            if (!yes.empty()) last = std::max(last, lay(yes, x + kTileStep, row));
+            if (!no.empty()) last = std::max(last, lay(no, x + kTileStep, yes.empty() ? row : last + 1));
+            return last;
+        };
+        rows = lay(order.front(), 40, 0) + 1;
+    }
     double lx = 40;
-    for (auto& n : g.nodes)
-        if (!placed.contains(n.id)) { n.x = lx; n.y = 40 + kTileStep * 0.8; lx += kTileStep; }
+    for (const auto& n : f.nodes)
+        if (!placed.contains(n.id)) {
+            for (auto& m : g.nodes)
+                if (m.id == n.id) { m.x = lx; m.y = 40 + (rows == 0 ? 0 : rows * kBranchRow); }
+            lx += kTileStep;
+        }
     return g;
 }
 

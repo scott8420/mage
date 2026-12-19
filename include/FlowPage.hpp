@@ -101,8 +101,10 @@ private:
     void draw_wires(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
     // Port geometry, from where the tiles really are (Fixed + allocation).
     bool tile_box(const std::string& id, double& x, double& y, double& w) const;
-    bool port_at(double x, double y, std::string& node, bool& is_out, double reach = 11) const;
-    void offer_boxes(const std::string& from, double x, double y);   // a wire dropped on empty canvas
+    // `port`: the way out ("" or an If's "yes" / "no") when the dot is an output.
+    bool port_at(double x, double y, std::string& node, bool& is_out, std::string& port, double reach = 11) const;
+    void offer_boxes(const std::string& from, const std::string& port, double x, double y);   // a wire dropped on empty canvas
+    void preview_loop();   // F4: a flow with a For each previews its file list only
     void grow_canvas();
     void repaint_script();
     void repaint_cards_state();   // selection, lines on each card (no rebuild)
@@ -149,6 +151,7 @@ private:
     struct Wiring {
         bool        on = false;
         std::string from;            // the box the wire comes out of
+        std::string port;            // which way out of it ("" or an If's "yes" / "no")
         std::string lifted_to;       // picked up off this box's input ("" = new wire)
         double      x = 0, y = 0;    // the pointer, in canvas coordinates
         double      sx = 0, sy = 0;  // where the drag started
@@ -162,6 +165,7 @@ private:
     widgets::Entry          m_title;
     widgets::Label          m_file;
     widgets::Button         m_new, m_open, m_save, m_save_as;
+    widgets::Button         m_tidy;   // F4: lay the tiles out again (auto_layout), one undo step
     widgets::ScrolledWindow m_scroll;
     widgets::Box            m_main;
     Gtk::Overlay            m_canvas;

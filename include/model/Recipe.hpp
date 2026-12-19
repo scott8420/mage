@@ -21,7 +21,8 @@
 //                     quotes are escaped
 //   {{id|f1|f2}}      filters first: int (digits only, else an error),
 //                     sedre (a literal for a sed regex), sedrep (a literal for
-//                     a sed replacement)
+//                     a sed replacement), exts ("mp4 mkv" -> find's
+//                     \( -iname '*.mp4' -o -iname '*.mkv' \); empty -> nothing)
 //   {{id?TEXT}}       TEXT when the input is set (non-empty, not "false");
 //                     a $ inside TEXT is the input itself, made safe
 // Braces that are not doubled are bash's own: awk '{print $1}' needs nothing.

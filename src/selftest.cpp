@@ -1652,8 +1652,12 @@ int main() {
                 m::Values v;
                 for (const auto& p : d.params)
                     v[p.id] = p.kind == m::ParamKind::Number ? "3" : p.kind == m::ParamKind::Bool ? "true" : hostile;
+                if (d.id == "files-of-type") v["types"] = "mp4 .MKV *.txt";   // types are letters only (tested below)
                 std::vector<std::pair<std::string, m::Values>> boxes;
-                if (d.kind != m::NodeKind::Source) boxes.push_back({"read-file", {{"file", hostile}}});
+                const bool looped = d.kind == m::NodeKind::Step || d.kind == m::NodeKind::Test;
+                if (d.kind == m::NodeKind::Each || looped) boxes.push_back({"files-of-type", {{"folder", hostile}}});
+                else if (d.kind != m::NodeKind::Source) boxes.push_back({"read-file", {{"file", hostile}}});
+                if (looped) boxes.push_back({"for-each-file", {}});
                 boxes.push_back({d.id, v});
                 std::string e;
                 const auto script = m::flow_script(m::make_chain(*lib, "t", boxes), *lib, e);
@@ -1907,12 +1911,131 @@ int main() {
                 }
                 check("canvas: open / closed is saved with the flow", back && back->find(b)->open && *back == opened, pe);
                 check("canvas: fits -- sources for nothing, filters and sinks for text",
-                      m::fits_after(*lib, std::nullopt).size() == 2 && m::fits_after(*lib, m::WireKind::Text).size() == 14);
+                      m::fits_after(*lib, std::nullopt).size() == 3 && m::fits_after(*lib, m::WireKind::Text).size() == 14 &&
+                      m::fits_after(*lib, m::WireKind::Files).size() == 1 && m::fits_after(*lib, m::WireKind::File).size() == 10);
                 const auto stack = m::make_chain(*lib, "x", {{"read-file", {}}, {"count-lines", {}}});
                 const auto laid = m::auto_layout(stack);
                 check("canvas: a stack (F2 file) is laid out left to right",
                       m::needs_layout(stack) && !m::needs_layout(laid) && laid.nodes[1].x > laid.nodes[0].x &&
                       laid.wires == stack.wires);
+            }
+
+            // -- F4 (s015): files of a type, For each, If ----------------------------
+            {
+                // The exts filter: types in, a find expression out; nothing in, nothing out.
+                m::Recipe r;
+                r.id = "x"; r.title = "x"; r.tmpl = "find . -type f {{t|exts}} | wc -l";
+                r.params.push_back({"t", "Types", m::ParamKind::Text, "", "", true});
+                std::string e;
+                const auto three = m::assemble(r, {{"t", "mp4 .MKV, *.txt"}}, e);
+                const auto none = m::assemble(r, {{"t", ""}}, e);
+                check("loops: exts writes find's -iname list",
+                      three && three->find(R"(find . -type f \( -iname '*.mp4' -o -iname '*.MKV' -o -iname '*.txt' \) | wc -l)") != std::string::npos,
+                      three ? *three : e);
+                check("loops: exts with no types adds nothing (and no stray space)",
+                      none && none->find("find . -type f | wc -l") != std::string::npos, none ? *none : e);
+                check("loops: exts refuses a type that is not letters", !m::assemble(r, {{"t", "mp4;rm"}}, e) && !e.empty(), e);
+
+                // Scott's shape: folder in -> files of a type -> for each -> if mp4 (yes: copy, no: say name).
+                const auto dir = base / "loop";
+                fs::create_directories(dir / "in" / "deeper");
+                for (const char* n : {"a.mp4", "odd name $(x).mp4", "b.mkv", "c.txt", "deeper/d.mp4"}) std::ofstream(dir / "in" / n) << "x\n";
+                const std::string out_dir = (dir / "out it's").string();
+                m::Flow f;
+                f.title = "Pull the mp4s";
+                std::string n1, n2, n3, n4, n5;
+                f = m::add_node(f, *lib, "files-of-type", 0, 0, &n1);
+                f = m::set_value(f, n1, "folder", (dir / "in").string());
+                f = m::set_value(f, n1, "types", "mp4 mkv");
+                f = m::insert_after(f, *lib, n1, "for-each-file", 0, 0, &n2);
+                f = m::insert_after(f, *lib, n2, "if-ends-with", 0, 0, &n3);
+                f = m::set_value(f, n3, "ending", "mp4");
+                f = m::insert_after(f, *lib, n3, "copy-to-folder", 0, 0, &n4);   // the yes side first
+                f = m::set_value(f, n4, "folder", out_dir);
+                f = m::insert_after(f, *lib, n3, "say-name", 0, 0, &n5);         // then the no side
+                const auto order = m::walk_order(f);
+                check("loops: an If's yes side is wired first, then its no side",
+                      f.wires.size() == 4 && order == std::vector<std::string>{n1, n2, n3, n4, n5} &&
+                      std::any_of(f.wires.begin(), f.wires.end(), [&](const m::Wire& w) { return w.from == n3 && w.to == n4 && w.port == "yes"; }) &&
+                      std::any_of(f.wires.begin(), f.wires.end(), [&](const m::Wire& w) { return w.from == n3 && w.to == n5 && w.port == "no"; }));
+                const auto script = m::flow_script(f, *lib, e);
+                const std::string want_tail =
+                    " -type f \\( -iname '*.mp4' -o -iname '*.mkv' \\) |\n"
+                    "while IFS= read -r file; do\n"
+                    "    if [[ \"$file\" == *.mp4 ]]; then\n"
+                    "        mkdir -p -- ";
+                check("loops: For each writes a readable while loop, If writes if / then / else / fi",
+                      script && script->find(want_tail) != std::string::npos &&
+                      script->find("    else\n        printf '%s\\n' \"$file\"\n    fi\ndone\n") != std::string::npos &&
+                      script->find("'\\''") != std::string::npos,
+                      script ? *script : e);
+                if (script) {
+                    const auto sh = base / "loop.sh";
+                    std::ofstream(sh) << *script;
+                    check("loops: bash -n accepts the loop", std::system(("bash -n '" + sh.string() + "'").c_str()) == 0);
+                    std::string out;
+                    if (FILE* pp = popen(("bash '" + sh.string() + "' 2>&1").c_str(), "r")) {
+                        char buf[256];
+                        while (fgets(buf, sizeof buf, pp)) out += buf;
+                        pclose(pp);
+                    }
+                    check("loops: it really runs -- mp4s copied (odd names too), the rest named, txt left out",
+                          fs::exists(fs::path(out_dir) / "a.mp4") && fs::exists(fs::path(out_dir) / "odd name $(x).mp4") &&
+                              fs::exists(fs::path(out_dir) / "d.mp4") && !fs::exists(fs::path(out_dir) / "b.mkv") &&
+                              out.find("b.mkv") != std::string::npos && out.find("c.txt") == std::string::npos &&
+                              !fs::exists(dir / "in" / "x") && !fs::exists("x"),
+                          out);
+                }
+                std::string why;
+                check("loops: an If is wired from its yes or its no side",
+                      !m::can_connect(f, *lib, n3, n4, &why) && why.find("yes side") != std::string::npos, why);
+                check("loops: only an If has sides", !m::can_connect(f, *lib, n4, n5, &why, "yes") && why.find("one way out") != std::string::npos, why);
+                std::string r1;
+                const auto txt = m::add_node(f, *lib, "read-file", 0, 0, &r1);
+                check("loops: text cannot go into a per-file box",
+                      !m::can_connect(txt, *lib, r1, n4, &why) && why.find("one file at a time") != std::string::npos, why);
+                check("loops: a per-file box cannot go outside a loop",
+                      !m::can_connect(txt, *lib, n4, r1, &why), why);
+                check("loops: the pipeline part stops at For each",
+                      m::pipeline_part(f, *lib) == std::vector<std::string>{n1} && m::preview_stages(f, *lib).size() == 1);
+
+                std::string pe;
+                const auto back = m::parse_flow(m::encode_flow(f), pe);
+                check("loops: the yes / no sides are saved", back && *back == f, pe);
+
+                const auto laid = m::auto_layout(f);
+                check("loops: laid out, the no side sits a row below the yes side",
+                      laid.find(n4)->y == laid.find(n3)->y && laid.find(n5)->y > laid.find(n4)->y &&
+                      laid.find(n4)->x == laid.find(n5)->x && laid.find(n3)->x > laid.find(n2)->x);
+                const auto roomy = m::make_room(m::set_open(laid, n4, true), n4, 110);
+                check("loops: opening the yes box moves the no box below it out of the way",
+                      roomy.find(n5)->y >= roomy.find(n4)->y + m::kOpenTall && roomy.find(n3)->y == laid.find(n3)->y);
+
+                // Taking boxes away: an empty side becomes ":", an empty loop too; both are only notes.
+                const auto no_yes = m::remove_node(f, *lib, n4);
+                const auto s2 = m::flow_script(no_yes, *lib, e);
+                check("loops: an empty yes side writes ':' (bash needs a command there)",
+                      s2 && s2->find("then\n        :\n    else\n") != std::string::npos, s2 ? *s2 : e);
+                auto bare = m::remove_node(m::remove_node(no_yes, *lib, n5), *lib, n3);
+                const auto s3 = m::flow_script(bare, *lib, e);
+                bool noted = false;
+                for (const auto& pr : m::check_flow(bare, *lib))
+                    if (!pr.blocking && pr.words.find("nothing after it") != std::string::npos) noted = true;
+                check("loops: an empty For each still writes a loop, and says it is empty",
+                      s3 && s3->find("do\n    :\ndone") != std::string::npos && noted, s3 ? *s3 : e);
+
+                // Inserting on the no side goes between the If and what was there.
+                std::string n6;
+                const auto ins = m::insert_after(f, *lib, n3, "show-size", 0, 0, &n6, "no");
+                check("loops: a box put on the no side goes in between",
+                      std::any_of(ins.wires.begin(), ins.wires.end(), [&](const m::Wire& w) { return w.from == n3 && w.to == n6 && w.port == "no"; }) &&
+                      std::any_of(ins.wires.begin(), ins.wires.end(), [&](const m::Wire& w) { return w.from == n6 && w.to == n5 && w.port.empty(); }));
+
+                // The shape, before the fields are filled: CAPITALS, and the loop already there.
+                const auto blank = m::set_value(f, n4, "folder", "");
+                const auto shape = m::flow_shape(blank, *lib);
+                check("loops: the shape shows the loop with empty fields in CAPITALS",
+                      shape.find("cp -- \"$file\" FOLDER/") != std::string::npos && shape.find("done") != std::string::npos, shape);
             }
             fs::remove_all(base);
         }

@@ -24,6 +24,8 @@
 #include <giomm/liststore.h>
 #include <glibmm/main.h>
 #include <glibmm/markup.h>
+#include <glibmm/spawn.h>
+#include "model/Run.hpp"
 
 #include <cmath>
 #include <filesystem>
@@ -63,6 +65,7 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
       m_open("shell.flow.open", "Open…"),
       m_save("shell.flow.save", "Save"),
       m_save_as("shell.flow.save_as", "Save as…"),
+      m_tidy("shell.flow.tidy", "Tidy up"),
       m_scroll("shell.flow.scroll"),
       m_main("shell.flow.main", Gtk::Orientation::VERTICAL, 10),
       m_canvas_scroll("shell.flow.canvas"),
@@ -125,14 +128,26 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_main.append(*top);
     m_file.set_xalign(0.0f);
     m_file.add_css_class("dim");
-    m_main.append(m_file);
+    m_file.set_hexpand(true);
+    auto file_row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+    file_row->append(m_file);
+    m_tidy.add_css_class("flat");
+    m_tidy.set_tooltip_text("Line the boxes up left to right; an If's no side goes a row below");
+    m_tidy.signal_clicked().connect([this] {
+        edit("Tidy up", model::auto_layout(m_store.flow), {}, true);
+    });
+    file_row->append(m_tidy);
+    m_main.append(*file_row);
 
     m_empty.set_xalign(0.0f);
     m_empty.set_wrap(true);
     m_empty.add_css_class("detail");
     m_empty.set_markup("<b>Start with a source.</b> Pick <b>Read a file</b> or <b>List files in a folder</b> on the "
                        "left, then add boxes after it: each one takes the lines the box before it gives it, does "
-                       "one thing, and passes the result on along the wire. Mage writes the bash as you go.");
+                       "one thing, and passes the result on along the wire. Mage writes the bash as you go.\n"
+                       "To work on files one by one, start with <b>Files of a type in a folder</b> and add "
+                       "<b>For each file</b>: the boxes after it run once per file, and an <b>If</b> box "
+                       "sends each file down its yes side or its no side.");
     m_main.append(m_empty);
     // The canvas: tiles in a Fixed, the wires and dots drawn over them (the
     // drawing never takes a click; the Fixed hears the dots in its capture phase).
@@ -152,18 +167,20 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     auto wiring = Gtk::GestureDrag::create();
     wiring->set_propagation_phase(Gtk::PropagationPhase::CAPTURE);
     wiring->signal_drag_begin().connect([this, w = wiring.get()](double x, double y) {
-        std::string node;
+        std::string node, port;
         bool is_out = false;
-        if (!port_at(x, y, node, is_out)) { w->set_state(Gtk::EventSequenceState::DENIED); return; }
+        if (!port_at(x, y, node, is_out, port)) { w->set_state(Gtk::EventSequenceState::DENIED); return; }
         m_wiring = {};
         if (is_out) {
             m_wiring.from = node;
+            m_wiring.port = port;
         } else {
             // Grab the wire coming into this dot, to move it or drop it.
             const model::Wire* in = nullptr;
             for (const auto& wi : m_store.flow.wires) if (wi.to == node) in = &wi;
             if (!in) { w->set_state(Gtk::EventSequenceState::DENIED); return; }
             m_wiring.from = in->from;
+            m_wiring.port = in->port;
             m_wiring.lifted_to = node;
         }
         w->set_state(Gtk::EventSequenceState::CLAIMED);
@@ -185,17 +202,17 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
         m_wiring.on = false;
         m_wires.queue_draw();
         const double x = wr.sx + dx, y = wr.sy + dy;
-        std::string node;
+        std::string node, port;
         bool is_out = false;
         const auto* from = m_store.flow.find(wr.from);
         const auto* fd = from ? m_lib->find(from->def) : nullptr;
         const std::string from_name = fd ? fd->title : wr.from;
-        if (port_at(x, y, node, is_out, 18) && !is_out) {
+        if (port_at(x, y, node, is_out, port, 18) && !is_out) {
             if (node == wr.lifted_to) return;   // put back where it was
             std::string why;
             model::Flow next = m_store.flow;
             if (!wr.lifted_to.empty()) next = model::disconnect(next, wr.from, wr.lifted_to);
-            if (!model::can_connect(next, *m_lib, wr.from, node, &why)) {
+            if (!model::can_connect(next, *m_lib, wr.from, node, &why, wr.port)) {
                 m_preview_note.set_markup(std::string("<span foreground=\"") + kRed + "\">" + esc(why) + "</span>");
                 m_preview_note.set_visible(true);
                 return;
@@ -203,14 +220,14 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
             const auto* to = m_store.flow.find(node);
             const auto* td = to ? m_lib->find(to->def) : nullptr;
             edit("Wire " + quoted(from_name) + " to " + quoted(td ? td->title : node),
-                 model::connect(next, *m_lib, wr.from, node), {}, true, node);
+                 model::connect(next, *m_lib, wr.from, node, nullptr, wr.port), {}, true, node);
             return;
         }
         if (!wr.lifted_to.empty()) {   // picked up and dropped on nothing: the wire goes
             edit("Unwire " + quoted(from_name), model::disconnect(m_store.flow, wr.from, wr.lifted_to), {}, true);
             return;
         }
-        if (std::hypot(dx, dy) > 24) offer_boxes(wr.from, x, y);
+        if (std::hypot(dx, dy) > 24) offer_boxes(wr.from, wr.port, x, y);
     });
     m_fixed.add_controller(wiring);
     auto background = Gtk::GestureClick::create();
@@ -238,6 +255,7 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     add_controller(keys);
 
     m_offer.add_css_class("flow-tile");
+    m_offer.set_size_request(240, -1);
     m_offer.add_css_class("flow-offer");
 
     m_problems.set_xalign(0.0f);
@@ -298,7 +316,7 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_pipe = std::make_unique<PipeView>("shell.flow.pipe");
     m_pipe->set_visible(false);
     m_pipe->on_painted = [this](std::size_t stage, const std::string& markup) {
-        const auto order = model::chain_order(m_store.flow);
+        const auto order = m_lib ? model::pipeline_part(m_store.flow, *m_lib) : std::vector<std::string>{};
         std::size_t k = 0;
         for (const auto& id : order) {
             const auto* d = m_lib ? m_lib->find(m_store.flow.find(id)->def) : nullptr;
@@ -339,13 +357,21 @@ void FlowPage::edit(const std::string& label, const model::Flow& next, const std
                     bool rebuild, std::optional<std::string> select_after) {
     if (next == m_store.flow) return;
     hide_offer();
+    const model::Flow before = m_store.flow;
     m_journal.run(label, {"flow"}, [&] {
         m_store.put("flow", next);
         if (select_after) m_selected = *select_after;
     }, merge_key);
-    m_pipe->stop();
-    m_preview_out.clear();
-    m_preview_note.set_visible(false);
+    // Moving or opening a tile changes nothing the script does: the preview stays.
+    const auto work = [](model::Flow f) {
+        for (auto& n : f.nodes) { n.x = n.y = 0; n.open = false; }
+        return f;
+    };
+    if (!(work(before) == work(m_store.flow))) {
+        m_pipe->stop();
+        m_preview_out.clear();
+        m_preview_note.set_visible(false);
+    }
     repaint(rebuild);
 }
 
@@ -377,13 +403,17 @@ void FlowPage::add_box(const std::string& def) {
     // After the chosen box (or the end of the chain): wired in, one step right.
     std::string after = m_selected;
     if (after.empty() || !f.find(after)) {
-        const auto order = model::chain_order(f);
+        const auto order = model::walk_order(f);
         after = !order.empty() ? order.back() : (f.nodes.empty() ? std::string() : f.nodes.back().id);
     }
     std::string id;
     model::Flow next;
     if (const auto* a = f.find(after)) {
         next = model::insert_after(f, *m_lib, after, def, a->x + model::kTileStep, a->y, &id);
+        // On an If's no side: a row below its yes side.
+        for (const auto& w : next.wires)
+            if (w.to == id && w.port == "no")
+                next = model::move_node(next, id, a->x + model::kTileStep, a->y + model::kBranchRow);
         // Whatever it pushed aside moves one step right too.
         for (const auto& w : next.wires)
             if (w.from == id)
@@ -402,7 +432,7 @@ void FlowPage::hide_offer() {
     m_offer_shown = false;
 }
 
-void FlowPage::offer_boxes(const std::string& from, double x, double y) {
+void FlowPage::offer_boxes(const std::string& from, const std::string& port, double x, double y) {
     if (!m_lib) return;
     const auto* n = m_store.flow.find(from);
     const auto* d = n ? m_lib->find(n->def) : nullptr;
@@ -424,7 +454,8 @@ void FlowPage::offer_boxes(const std::string& from, double x, double y) {
     auto list = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 0);
     auto scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
     scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
-    scroll->set_min_content_height(230);
+    const int rows = static_cast<int>(model::fits_after(*m_lib, d->out).size());
+    scroll->set_min_content_height(std::min(230, rows * 36 + 6));
     scroll->set_max_content_height(230);
     scroll->set_propagate_natural_height(true);
     scroll->set_child(*list);
@@ -434,15 +465,19 @@ void FlowPage::offer_boxes(const std::string& from, double x, double y) {
         b->add_css_class("flat");
         if (auto* l = dynamic_cast<Gtk::Label*>(b->get_child())) l->set_xalign(0.0f);
         b->set_tooltip_text(fit->what);
-        b->signal_clicked().connect([this, from, def = fit->id, title = fit->title, x, y] {
+        b->signal_clicked().connect([this, from, port, def = fit->id, title = fit->title, x, y] {
             hide_offer();
             std::string id;
-            const auto next = model::insert_after(m_store.flow, *m_lib, from, def, x, std::max(0.0, y - 22), &id);
+            const auto next = model::insert_after(m_store.flow, *m_lib, from, def, x, std::max(0.0, y - 22), &id, port);
             edit("Add " + quoted(title), next, {}, true, id);
         });
         list->append(*b);
     }
-    m_fixed.put(m_offer, std::max(0.0, x - 10), std::max(0.0, y - 10));
+    // Inside what the canvas shows, so the list is not cut off at its bottom edge.
+    const auto va = m_canvas_scroll.get_vadjustment();
+    const double bottom = va->get_value() + va->get_page_size();
+    const double cy = std::max(va->get_value(), std::min(y - 10, bottom - 310));
+    m_fixed.put(m_offer, std::max(0.0, x - 10), std::max(0.0, cy));
     m_offer_shown = true;
     // Room for it: the canvas grows to hold the card.
     int cw = 0, ch = 0;
@@ -476,7 +511,8 @@ void FlowPage::rebuild_palette() {
     m_palette_rows.clear();
     if (!m_lib) return;
     const std::pair<model::NodeKind, const char*> groups[] = {
-        {model::NodeKind::Source, "Start with"}, {model::NodeKind::Filter, "Then"}, {model::NodeKind::Sink, "End with"}};
+        {model::NodeKind::Source, "Start with"}, {model::NodeKind::Filter, "Then"}, {model::NodeKind::Sink, "End with"},
+        {model::NodeKind::Each, "Loop"}, {model::NodeKind::Step, "Do to each file"}, {model::NodeKind::Test, "Decide"}};
     for (const auto& [kind, heading] : groups) {
         auto hrow = Gtk::make_managed<Gtk::ListBoxRow>();
         hrow->set_activatable(false);
@@ -495,7 +531,11 @@ void FlowPage::rebuild_palette() {
             auto words = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 0);
             words->set_hexpand(true);
             words->append(*text_label(esc(d.title)));
-            words->append(*text_label("<small><tt>" + esc(d.tool.empty() ? d.tmpl.substr(0, d.tmpl.find(' ')) : d.tool) +
+            const std::string shows = d.kind == model::NodeKind::Test   ? "if"
+                                      : d.kind == model::NodeKind::Each ? "while read"
+                                      : d.tool.empty()                  ? d.tmpl.substr(0, d.tmpl.find(' '))
+                                                                        : d.tool;
+            words->append(*text_label("<small><tt>" + esc(shows) +
                                       "</tt></small>", "dim"));
             box->append(*words);
             if (missing) {
@@ -522,12 +562,16 @@ void FlowPage::rebuild_palette() {
 void FlowPage::rebuild_canvas() {
     hide_offer();
     m_painting = true;
+    // Keep the view where it was: taking the tiles out shrinks the canvas for a moment.
+    const double hx = m_canvas_scroll.get_hadjustment()->get_value();
+    const double vy = m_canvas_scroll.get_vadjustment()->get_value();
     for (auto& c : m_cards)
         if (c.frame) m_fixed.remove(*c.frame);
     m_cards.clear();
     const model::Flow& f = m_store.flow;
     m_empty.set_visible(f.nodes.empty());
     m_canvas_scroll.set_visible(!f.nodes.empty());
+    m_tidy.set_visible(f.nodes.size() > 1);
     for (const auto& n : f.nodes) {
         const model::NodeDef* d = m_lib ? m_lib->find(n.def) : nullptr;
         Gtk::Widget* tile = build_tile(n, d);
@@ -536,6 +580,11 @@ void FlowPage::rebuild_canvas() {
     grow_canvas();
     m_painting = false;
     m_wires.queue_draw();
+    if (hx > 0 || vy > 0)
+        Glib::signal_idle().connect_once([this, hx, vy] {
+            m_canvas_scroll.get_hadjustment()->set_value(hx);
+            m_canvas_scroll.get_vadjustment()->set_value(vy);
+        });
 }
 
 void FlowPage::grow_canvas() {
@@ -554,7 +603,9 @@ Gtk::Widget* FlowPage::build_tile(const model::Node& n, const model::NodeDef* d)
     auto frame = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 4);
     frame->add_css_class("flow-tile");
     frame->add_css_class(!d ? "tile-filter" : d->kind == model::NodeKind::Source ? "tile-source"
-                                            : d->kind == model::NodeKind::Sink   ? "tile-sink" : "tile-filter");
+                                            : d->kind == model::NodeKind::Sink   ? "tile-sink"
+                                            : d->kind == model::NodeKind::Each   ? "tile-loop"
+                                            : d->kind == model::NodeKind::Test   ? "tile-test" : "tile-filter");
     frame->set_size_request(n.open ? 320 : 220, -1);
     card.frame = frame;
     auto click = Gtk::GestureClick::create();
@@ -704,9 +755,13 @@ bool FlowPage::tile_box(const std::string& id, double& x, double& y, double& w) 
     return false;
 }
 
-namespace { constexpr double kPortY = 20; }   // the dots sit on the head band
+namespace {
+constexpr double kPortY = 20;   // the dots sit on the head band
+// An If's no dot sits below its yes dot.
+double port_y(const std::string& port) { return port == "no" ? kPortY + 30 : kPortY; }
+}  // namespace
 
-bool FlowPage::port_at(double px, double py, std::string& node, bool& is_out, double reach) const {
+bool FlowPage::port_at(double px, double py, std::string& node, bool& is_out, std::string& port, double reach) const {
     if (!m_lib) return false;
     double best = reach * reach;
     bool found = false;
@@ -714,12 +769,12 @@ bool FlowPage::port_at(double px, double py, std::string& node, bool& is_out, do
         const auto* d = m_lib->find(n.def);
         double x, y, w;
         if (!d || !tile_box(n.id, x, y, w)) continue;
-        const auto test = [&](double cx, double cy, bool out) {
+        const auto test = [&](double cx, double cy, bool out, const std::string& pt) {
             const double dd = (px - cx) * (px - cx) + (py - cy) * (py - cy);
-            if (dd <= best) { best = dd; node = n.id; is_out = out; found = true; }
+            if (dd <= best) { best = dd; node = n.id; is_out = out; port = pt; found = true; }
         };
-        if (d->in) test(x, y + kPortY, false);
-        if (d->out) test(x + w, y + kPortY, true);
+        if (d->in) test(x, y + kPortY, false, "");
+        for (const auto& pt : model::out_ports(*d)) test(x + w, y + port_y(pt), true, pt);
     }
     return found;
 }
@@ -728,6 +783,7 @@ void FlowPage::draw_wires(const Cairo::RefPtr<Cairo::Context>& cr, int, int) {
     if (!m_lib) return;
     const auto colour = [&](model::WireKind k, double a) {
         if (k == model::WireKind::Files) cr->set_source_rgba(0.45, 0.68, 1.0, a);
+        else if (k == model::WireKind::File) cr->set_source_rgba(1.0, 0.72, 0.38, a);
         else cr->set_source_rgba(0.55, 0.88, 0.62, a);
     };
     const auto curve = [&](double x1, double y1, double x2, double y2) {
@@ -741,7 +797,7 @@ void FlowPage::draw_wires(const Cairo::RefPtr<Cairo::Context>& cr, int, int) {
         double ax, ay, aw, bx, by, bw;
         if (!tile_box(wi.from, ax, ay, aw) || !tile_box(wi.to, bx, by, bw)) continue;
         colour(wi.kind, 0.85);
-        curve(ax + aw, ay + kPortY, bx, by + kPortY);
+        curve(ax + aw, ay + port_y(wi.port), bx, by + kPortY);
         cr->stroke();
     }
     // The dots. While a wire is drawn, the ones it could go into grow.
@@ -761,10 +817,20 @@ void FlowPage::draw_wires(const Cairo::RefPtr<Cairo::Context>& cr, int, int) {
         if (m_wiring.on && d->in) {
             model::Flow probe = m_store.flow;
             if (!m_wiring.lifted_to.empty()) probe = model::disconnect(probe, m_wiring.from, m_wiring.lifted_to);
-            hot = model::can_connect(probe, *m_lib, m_wiring.from, n.id);
+            hot = model::can_connect(probe, *m_lib, m_wiring.from, n.id, nullptr, m_wiring.port);
         }
         if (d->in) dot(x, y + kPortY, *d->in, hot);
-        if (d->out) dot(x + w, y + kPortY, *d->out, false);
+        for (const auto& pt : model::out_ports(*d)) {
+            dot(x + w, y + port_y(pt), *d->out, false);
+            if (pt.empty()) continue;
+            // "yes" above its dot, "no" below its own: outside the tile, clear of the wires.
+            cr->select_font_face("Sans", Cairo::ToyFontFace::Slant::NORMAL, Cairo::ToyFontFace::Weight::BOLD);
+            cr->set_font_size(11);
+            cr->set_source_rgba(1.0, 0.78, 0.5, 0.95);
+            cr->move_to(x + w + 9, y + port_y(pt) + (pt == "yes" ? -9 : 17));
+            cr->show_text(pt);
+            cr->begin_new_path();   // show_text leaves a current point; the next arc would join it
+        }
     }
     if (m_wiring.on) {
         double ax, ay, aw;
@@ -775,7 +841,7 @@ void FlowPage::draw_wires(const Cairo::RefPtr<Cairo::Context>& cr, int, int) {
             colour(d && d->out ? *d->out : model::WireKind::Text, 0.95);
             std::vector<double> dash{8, 6};
             cr->set_dash(dash, 0);
-            curve(ax + aw, ay + kPortY, m_wiring.x, m_wiring.y);
+            curve(ax + aw, ay + port_y(m_wiring.port), m_wiring.x, m_wiring.y);
             cr->stroke();
             cr->unset_dash();
         }
@@ -805,7 +871,7 @@ void FlowPage::repaint_cards_state() {
             c.out->set_visible(true);
         } else {
             // Folded: only the count ("8 lines"), or the first words of a note.
-            static const std::regex count(R"((\d+) lines?)");
+            static const std::regex count(R"((\d+) (lines?|files?|times?))");
             std::smatch mm;
             const std::string& mk = it->second;
             if (std::regex_search(mk, mm, count)) c.out->set_markup("<small><span alpha=\"70%\">\u2192 " + mm.str(0) + "</span></small>");
@@ -833,21 +899,9 @@ void FlowPage::repaint_script() {
         if (const auto s = model::flow_script(m_store.flow, *m_lib, err)) {
             m_script = *s;
             shown = m_script;
-        } else if (const auto order = model::chain_order(m_store.flow); !order.empty()) {
+        } else {
             // Not every field is filled: show the shape, the empty ones in CAPITALS.
-            std::string title = m_store.flow.title.empty() ? "Untitled flow" : m_store.flow.title;
-            for (auto& c : title) if (c == '\n' || c == '\r') c = ' ';
-            shown = "#!/usr/bin/env bash\n# " + title + "\n";
-            bool first = true;
-            for (const auto& id : order) {
-                const auto* n = m_store.flow.find(id);
-                const auto* d = m_lib->find(n->def);
-                if (!d) continue;
-                if (!first) shown += d->join == model::Join::Redirect ? " " : " | ";
-                shown += model::box_line(*n, *d);
-                first = false;
-            }
-            shown += "\n";
+            shown = model::flow_shape(m_store.flow, *m_lib);
         }
     }
     m_problems.set_markup(problems);
@@ -904,6 +958,10 @@ void FlowPage::pick_path(const model::Param& p, Gtk::Entry* entry) {
 
 void FlowPage::preview() {
     if (!m_lib || m_sandbox.empty() || m_script.empty()) return;
+    if (model::pipeline_part(m_store.flow, *m_lib).size() < model::walk_order(m_store.flow).size()) {
+        preview_loop();
+        return;
+    }
     // A preview never writes files: the Save boxes come off first.
     model::Flow f = m_store.flow;
     std::vector<std::string> sinks;
@@ -935,6 +993,63 @@ void FlowPage::preview() {
     if (intro.find("Not shown") != std::string::npos || intro.find("Could not") != std::string::npos ||
         intro.find("No pipeline") != std::string::npos)
         m_preview_note.set_markup(intro);
+    m_preview_note.set_visible(true);
+    repaint_cards_state();
+}
+
+void FlowPage::preview_loop() {
+    // The part before For each only lists files, so it is safe to run; the
+    // loop's boxes copy and move, so the loop runs when the script does.
+    const auto part = model::pipeline_part(m_store.flow, *m_lib);
+    m_preview_out.clear();
+    if (part.empty()) return;
+    model::Flow f;
+    f.title = m_store.flow.title;
+    for (const auto& id : part) f.nodes.push_back(*m_store.flow.find(id));
+    for (const auto& w : m_store.flow.wires)
+        if (std::find(part.begin(), part.end(), w.from) != part.end() && std::find(part.begin(), part.end(), w.to) != part.end())
+            f.wires.push_back(w);
+    std::string err;
+    const auto script = model::flow_script(f, *m_lib, err);
+    if (!script) return;
+    std::string why;
+    if (!model::make_sandbox(m_sandbox, why)) {
+        m_preview_note.set_markup("<span foreground=\"" + std::string(kRed) + "\">" + esc(why) + "</span>");
+        m_preview_note.set_visible(true);
+        return;
+    }
+    std::string out, errs;
+    int status = 0;
+    try {
+        Glib::spawn_sync(m_sandbox, std::vector<std::string>{"bash", "-c", *script}, {}, Glib::SpawnFlags::SEARCH_PATH, {},
+                         &out, &errs, &status);
+    } catch (const Glib::Error& e) {
+        m_preview_note.set_markup("<span foreground=\"" + std::string(kRed) + "\">Could not run it: " + esc(e.what()) + "</span>");
+        m_preview_note.set_visible(true);
+        return;
+    }
+    std::vector<std::string> lines;
+    for (std::size_t at = 0; at < out.size();) {
+        const auto nl = out.find('\n', at);
+        lines.push_back(out.substr(at, nl == std::string::npos ? std::string::npos : nl - at));
+        at = nl == std::string::npos ? out.size() : nl + 1;
+    }
+    const std::size_t n = lines.size();
+    std::string shown;
+    for (std::size_t i = 0; i < std::min<std::size_t>(n, 8); ++i) shown += (i ? "\n" : "") + lines[i];
+    if (n > 8) shown += "\n...";
+    const std::string files = std::to_string(n) + (n == 1 ? " file" : " files");
+    m_preview_out[part.back()] =
+        "<small><b>" + files + "</b></small>" + (n ? "\n<small><tt>" + esc(shown) + "</tt></small>" : std::string()) +
+        (errs.empty() ? std::string() : "\n<small><span foreground=\"#ff7b72\">" + esc(errs.substr(0, 300)) + "</span></small>");
+    for (const auto& w : m_store.flow.wires)
+        if (w.from == part.back())
+            m_preview_out[w.to] = "<small>Runs the boxes after it <b>" + std::to_string(n) + (n == 1 ? " time" : " times") +
+                                  "</b>, once per file, with <tt>$file</tt> set to each path.</small>";
+    m_preview_note.set_markup("The file list comes from a run in the sandbox (<tt>" + esc(m_sandbox) +
+                              "</tt>, with sample files like <tt>notes.txt</tt> and <tt>photos/</tt>). The "
+                              "<a href=\"concept:loops\">loop</a> itself runs when you run the script "
+                              "(Open as script, then Run), because its boxes can copy and move files.");
     m_preview_note.set_visible(true);
     repaint_cards_state();
 }
