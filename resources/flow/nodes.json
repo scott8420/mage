@@ -1,0 +1,206 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "read-file",
+      "title": "Read a file",
+      "what": "Send a file's lines down the chain, one by one.",
+      "tool": "cat",
+      "concept": "streams",
+      "kind": "source",
+      "out": "text",
+      "params": [
+        { "id": "file", "kind": "file", "label": "File", "help": "The file to read." }
+      ],
+      "template": "cat -- {{file}}"
+    },
+    {
+      "id": "list-files",
+      "title": "List files in a folder",
+      "what": "The paths of the files in a folder and below it, one per line.",
+      "tool": "find",
+      "concept": "globbing",
+      "kind": "source",
+      "out": "text",
+      "params": [
+        { "id": "folder", "kind": "folder", "label": "Folder", "default": ".", "help": "Where to look; sub-folders too." },
+        { "id": "pattern", "kind": "text", "label": "Names like", "default": "*", "help": "A name pattern: *.txt, report-*, *." }
+      ],
+      "template": "find {{folder}} -type f -name {{pattern}}"
+    },
+    {
+      "id": "keep-lines",
+      "title": "Keep lines with a pattern",
+      "what": "Only the lines that match go on; the rest are dropped.",
+      "tool": "grep",
+      "concept": "regex",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [
+        { "id": "pattern", "kind": "text", "label": "Pattern", "help": "A word, or a regular expression." },
+        { "id": "ignore_case", "kind": "bool", "label": "Ignore upper / lower case" }
+      ],
+      "template": "grep {{ignore_case?-i}} -- {{pattern}}"
+    },
+    {
+      "id": "drop-lines",
+      "title": "Drop lines with a pattern",
+      "what": "The lines that match are dropped; the rest go on.",
+      "tool": "grep",
+      "concept": "regex",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [
+        { "id": "pattern", "kind": "text", "label": "Pattern", "help": "A word, or a regular expression." },
+        { "id": "ignore_case", "kind": "bool", "label": "Ignore upper / lower case" }
+      ],
+      "template": "grep -v {{ignore_case?-i}} -- {{pattern}}"
+    },
+    {
+      "id": "replace-text",
+      "title": "Replace text",
+      "what": "Every match of the text in a line becomes the new text.",
+      "tool": "sed",
+      "concept": "regex",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [
+        { "id": "find", "kind": "text", "label": "Find", "help": "Taken literally: dots and slashes are just dots and slashes." },
+        { "id": "with", "kind": "text", "label": "Replace with", "optional": true, "help": "Empty removes what was found." }
+      ],
+      "template": "sed 's/{{find|sedre}}/{{with|sedrep}}/g'"
+    },
+    {
+      "id": "pick-column",
+      "title": "Pick a column",
+      "what": "One column of each line; columns are split by spaces, or by the separator.",
+      "tool": "awk",
+      "concept": "arguments",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [
+        { "id": "column", "kind": "number", "label": "Column", "default": "1", "help": "1 is the first column." },
+        { "id": "separator", "kind": "text", "label": "Separator", "optional": true, "help": "Empty = spaces and tabs; , for CSV." }
+      ],
+      "template": "awk {{separator?-F $}} '{print ${{column|int}}}'"
+    },
+    {
+      "id": "cut-fields",
+      "title": "Cut out fields",
+      "what": "Some fields of each line, split by a single character.",
+      "tool": "cut",
+      "concept": "arguments",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [
+        { "id": "separator", "kind": "text", "label": "Separator", "default": ",", "help": "One character: , or : or a tab." },
+        { "id": "fields", "kind": "text", "label": "Fields", "default": "1", "help": "1  or  1,3  or  2-4." }
+      ],
+      "template": "cut -d {{separator}} -f {{fields}}"
+    },
+    {
+      "id": "sort-lines",
+      "title": "Sort lines",
+      "what": "The lines in order: A to Z, or by number.",
+      "tool": "sort",
+      "concept": "pipes",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [
+        { "id": "numeric", "kind": "bool", "label": "As numbers (2 before 10)" },
+        { "id": "reverse", "kind": "bool", "label": "Biggest first" },
+        { "id": "unique", "kind": "bool", "label": "Drop repeats" }
+      ],
+      "template": "sort {{numeric?-n}} {{reverse?-r}} {{unique?-u}}"
+    },
+    {
+      "id": "squash-repeats",
+      "title": "Squash repeated lines",
+      "what": "A line that repeats the one before it is dropped; sort first to catch them all.",
+      "tool": "uniq",
+      "concept": "pipes",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [
+        { "id": "count", "kind": "bool", "label": "Count how many times each came" }
+      ],
+      "template": "uniq {{count?-c}}"
+    },
+    {
+      "id": "first-lines",
+      "title": "First lines",
+      "what": "Only the first few lines go on.",
+      "tool": "head",
+      "concept": "pipes",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [
+        { "id": "count", "kind": "number", "label": "How many", "default": "10" }
+      ],
+      "template": "head -n {{count|int}}"
+    },
+    {
+      "id": "last-lines",
+      "title": "Last lines",
+      "what": "Only the last few lines go on.",
+      "tool": "tail",
+      "concept": "pipes",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [
+        { "id": "count", "kind": "number", "label": "How many", "default": "10" }
+      ],
+      "template": "tail -n {{count|int}}"
+    },
+    {
+      "id": "count-lines",
+      "title": "Count lines",
+      "what": "One number: how many lines reached this box.",
+      "tool": "wc",
+      "concept": "pipes",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [],
+      "template": "wc -l"
+    },
+    {
+      "id": "swap-characters",
+      "title": "Swap characters",
+      "what": "Each character in the first set becomes the one in the same place in the second: a-z to A-Z shouts.",
+      "tool": "tr",
+      "concept": "arguments",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [
+        { "id": "from", "kind": "text", "label": "From", "default": "a-z" },
+        { "id": "to", "kind": "text", "label": "To", "default": "A-Z" }
+      ],
+      "template": "tr -- {{from}} {{to}}"
+    },
+    {
+      "id": "delete-characters",
+      "title": "Delete characters",
+      "what": "Every character in the set is removed: \\r to clean Windows line ends, 0-9 for digits.",
+      "tool": "tr",
+      "concept": "arguments",
+      "kind": "filter", "in": "text", "out": "text",
+      "params": [
+        { "id": "chars", "kind": "text", "label": "Characters", "default": "\\r" }
+      ],
+      "template": "tr -d -- {{chars}}"
+    },
+    {
+      "id": "save-file",
+      "title": "Save to a file",
+      "what": "What reaches this box is written to a file, replacing what was in it.",
+      "tool": "",
+      "concept": "redirection",
+      "kind": "sink", "in": "text", "join": "redirect",
+      "params": [
+        { "id": "file", "kind": "save", "label": "Save as", "help": "Replaced if it exists." }
+      ],
+      "template": "> {{file}}"
+    },
+    {
+      "id": "append-file",
+      "title": "Add to the end of a file",
+      "what": "What reaches this box is added to the end of a file; the file is made if it is not there.",
+      "tool": "",
+      "concept": "redirection",
+      "kind": "sink", "in": "text", "join": "redirect",
+      "params": [
+        { "id": "file", "kind": "save", "label": "File", "help": "Kept; the new lines go after the old ones." }
+      ],
+      "template": ">> {{file}}"
+    }
+  ]
+}

@@ -1,0 +1,143 @@
+#pragma once
+#include "model/Recipe.hpp"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+// ─────────────────────────────────────────────────────────────────────────────
+// model/Flow -- the flow editor's graph (s012, stage F1 on the `flow` branch).
+// GTK-free. docs/flow-editor.md.
+//
+// A flow is boxes of work wired into a pipeline. Each box (a Node) is an
+// instance of a node DEFINITION -- data, resources/flow/nodes.json, like the
+// catalog and the recipes: which catalog tool, what it takes in and gives
+// out, its fields as Params, and its template in the recipe template language
+// ({{id}}, {{id|filter}}, {{id?TEXT}}). A node is a one-step recipe with
+// ports, so the quoting rules are the recipes' rules.
+//
+// A flow compiles to a Recipe (flow_to_recipe), the way a plan does: the
+// chain's templates joined with " | " (a "redirect" sink joins with a space:
+// "... > out.txt"), each node's fields namespaced ("n3.word"). The recipe goes
+// through parse_grimoire, so a flow can never produce bash a recipe could not.
+//
+// F1 is linear: a chain from a source through filters to a sink (or stdout).
+// Wires are kept in the model anyway, so the canvas (F5, branches) has the
+// same data under it. The stack_* edits are pure (old flow in, new flow out)
+// so F2's undo can run each one through Journal::run as one step.
+//
+// On disk (*.mageflow, version 1):
+//   { "version": 1, "title": "Warnings, counted",
+//     "nodes": [ { "id": "n1", "def": "read-file", "values": { "file": "server.log" },
+//                  "x": 0, "y": 0, "note": "" }, ... ],
+//     "wires": [ { "from": "n1", "to": "n2", "kind": "text" }, ... ] }
+// ─────────────────────────────────────────────────────────────────────────────
+namespace mage::model {
+
+struct Catalog;
+
+enum class NodeKind { Source, Filter, Sink };   // where it may sit in a chain
+enum class WireKind { Text, Files };            // stdout -> stdin, or a list of paths (F4)
+enum class Join { Pipe, Redirect };             // how a node follows the one before it
+
+// One kind of box, from nodes.json.
+struct NodeDef {
+    std::string             id;        // "keep-lines"
+    std::string             title;     // "Keep lines with a word"
+    std::string             what;      // one line for a learner
+    std::string             tool;      // catalog tool name ("" only for a redirect sink)
+    std::string             concept_id;// "pipes", for the hover (may be "")
+    NodeKind                kind = NodeKind::Filter;
+    std::optional<WireKind> in;        // nullopt for a source
+    std::optional<WireKind> out;       // nullopt for a sink
+    Join                    join = Join::Pipe;
+    std::vector<Param>      params;
+    std::string             tmpl;
+};
+
+struct NodeLibrary {
+    int                  version = 0;
+    std::vector<NodeDef> defs;
+    const NodeDef* find(const std::string& id) const;
+};
+
+// Parse + validate nodes.json: version 1, unique ids, a title, a known kind
+// and wire kinds that fit it (a source has no in, a sink no out), a template
+// whose {{ids}} are its params, a tool in `cat` (when given). Every def is
+// also checked as a one-step recipe through parse_grimoire.
+std::optional<NodeLibrary> parse_node_library(const std::string& json, const Catalog* cat,
+                                              std::string& error);
+
+struct Node {
+    std::string id;        // "n3", unique in its flow
+    std::string def;       // NodeDef::id
+    Values      values;    // param id -> text; missing = the def's default
+    double      x = 0, y = 0;
+    std::string note;
+    bool operator==(const Node&) const = default;
+};
+
+struct Wire {
+    std::string from, to;
+    WireKind    kind = WireKind::Text;
+    bool operator==(const Wire&) const = default;
+};
+
+struct Flow {
+    int               version = 1;
+    std::string       title;
+    std::vector<Node> nodes;
+    std::vector<Wire> wires;
+    const Node* find(const std::string& id) const;
+    bool operator==(const Flow&) const = default;
+};
+
+// A problem, in plain words. `node` names the box it is about ("" = the flow).
+// A blocking problem stops the flow from compiling; an empty field does not
+// (the recipe form asks for it, like any recipe).
+struct FlowProblem {
+    std::string node;
+    std::string words;
+    bool        blocking = true;
+};
+
+// Everything wrong, blocking first: unknown boxes, wires to nowhere, more
+// than one in or out, a cycle, boxes not on the one chain, a chain that does
+// not start at a source, a box after a sink, wire kinds that do not match;
+// then required fields left empty.
+std::vector<FlowProblem> check_flow(const Flow& f, const NodeLibrary& lib);
+
+// The chain's node ids, first to last; empty when the flow is not one chain.
+std::vector<std::string> chain_order(const Flow& f);
+
+// The flow as a recipe (id "flow-<title>", category "flows"): params "n3.word",
+// labelled "3. Keep lines with a word: Word"; defaults = the boxes' values.
+struct FlowResult {
+    std::optional<Recipe>    recipe;
+    std::string              error;   // the first blocking problem, for a person
+    std::vector<std::string> notes;   // guardrails the script trips
+};
+FlowResult flow_to_recipe(const Flow& f, const NodeLibrary& lib);
+
+// The bash the flow writes with its boxes' current values (assemble()).
+std::optional<std::string> flow_script(const Flow& f, const NodeLibrary& lib, std::string& error);
+
+// JSON round-trip (*.mageflow).
+std::string            encode_flow(const Flow& f);
+std::optional<Flow>    parse_flow(const std::string& json, std::string& error);
+
+// ── The stack (F2's page): pure edits that keep the wires a single chain. ────
+// A new box gets the next free id "nN", the def's defaults, and a wire from
+// the box before it of that box's out kind.
+Flow stack_append(const Flow& f, const NodeLibrary& lib, const std::string& def, std::string* new_id = nullptr);
+Flow stack_insert(const Flow& f, const NodeLibrary& lib, std::size_t at, const std::string& def,
+                  std::string* new_id = nullptr);
+Flow stack_remove(const Flow& f, const NodeLibrary& lib, const std::string& node);
+Flow stack_move(const Flow& f, const NodeLibrary& lib, const std::string& node, std::size_t to);
+Flow set_value(const Flow& f, const std::string& node, const std::string& param, const std::string& value);
+
+// A flow made from defs in order (tests, and F3's "plan as a flow").
+Flow make_chain(const NodeLibrary& lib, const std::string& title,
+                const std::vector<std::pair<std::string, Values>>& boxes);
+
+}  // namespace mage::model

@@ -31,6 +31,7 @@
 #include "model/Concept.hpp"
 #include "model/Trigger.hpp"
 #include "model/Track.hpp"
+#include "model/Flow.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>   // getpid (s005)
@@ -1602,6 +1603,227 @@ int main() {
         check("tracks: steps done are kept with the mastery", m::load_mastery(mf).steps == ms.steps);
         fs::remove_all(fs::path(mf).parent_path());
     }
+
+    // -- Flow (s012, F1 on the flow branch): the graph model --------------------
+#if defined(MAGE_NODES_FILE) && defined(MAGE_CATALOG_FILE)
+    {
+        namespace m = mage::model;
+        namespace fs = std::filesystem;
+        std::cout << "\n-- flow --\n";
+        const auto slurp = [](const char* f) { std::ifstream in(f); std::stringstream ss; ss << in.rdbuf(); return ss.str(); };
+        std::string err;
+        const auto cat = m::parse_catalog(slurp(MAGE_CATALOG_FILE), err);
+        const auto lib = m::parse_node_library(slurp(MAGE_NODES_FILE), cat ? &*cat : nullptr, err);
+        check("flow: the shipped nodes.json parses, every tool in the catalog", cat && lib, err);
+        if (cat && lib) {
+            std::set<std::string> tools;
+            for (const auto& d : lib->defs) tools.insert(d.tool);
+            bool all = true;
+            std::string missing;
+            for (const char* t : {"cat", "find", "grep", "sed", "awk", "cut", "sort", "uniq", "head", "tail", "wc", "tr"})
+                if (!tools.contains(t)) { all = false; missing += std::string(t) + " "; }
+            check("flow: the text tools and the sources each have a box", all, missing);
+            bool concepts = true;
+            for (const auto& d : lib->defs)
+                if (!d.concept_id.empty() && !m::find_concept(d.concept_id)) { concepts = false; missing = d.id; }
+            check("flow: every box's concept exists", concepts, missing);
+
+            // The library refuses what it should.
+            const auto refuses = [&](const std::string& node, const std::string& want) {
+                std::string e;
+                const auto l = m::parse_node_library(R"({"version":1,"nodes":[)" + node + "]}", &*cat, e);
+                check("flow: nodes.json rejects " + want, !l && e.find(want) != std::string::npos, e);
+            };
+            refuses(R"({"id":"a","title":"A","tool":"grep","kind":"middle","in":"text","out":"text","template":"grep x"})", "kind must be");
+            refuses(R"({"id":"a","title":"A","tool":"cat","kind":"source","in":"text","out":"text","template":"cat"})", "a source has an out and no in");
+            refuses(R"({"id":"a","title":"A","tool":"nope","kind":"filter","in":"text","out":"text","template":"nope"})", "not in the catalog");
+            refuses(R"({"id":"a","title":"A","tool":"grep","kind":"filter","in":"text","out":"text","template":"grep {{x}}"})", "unknown input");
+            refuses(R"({"id":"a","title":"A","tool":"grep","kind":"filter","in":"text","out":"text","join":"redirect","template":"> x"})", "only a sink");
+
+            // Every box, alone after a source, from hostile inputs: compiles, bash -n accepts it.
+            const auto base = fs::temp_directory_path() / "mage_selftest_flow";
+            fs::remove_all(base);
+            fs::create_directories(base);
+            const std::string hostile = "it's \"odd\" $(touch PWNED) `x` & *.txt";
+            bool every = true;
+            std::string bad;
+            for (const auto& d : lib->defs) {
+                m::Values v;
+                for (const auto& p : d.params)
+                    v[p.id] = p.kind == m::ParamKind::Number ? "3" : p.kind == m::ParamKind::Bool ? "true" : hostile;
+                std::vector<std::pair<std::string, m::Values>> boxes;
+                if (d.kind != m::NodeKind::Source) boxes.push_back({"read-file", {{"file", hostile}}});
+                boxes.push_back({d.id, v});
+                std::string e;
+                const auto script = m::flow_script(m::make_chain(*lib, "t", boxes), *lib, e);
+                if (!script) { every = false; bad = d.id + ": " + e; continue; }
+                const auto f = base / (d.id + ".sh");
+                std::ofstream(f) << *script;
+                if (std::system(("bash -n '" + f.string() + "' 2>/dev/null").c_str()) != 0) { every = false; bad = d.id; }
+            }
+            check("flow: every box compiles from hostile inputs, and bash -n accepts it", every, bad);
+
+            // The bash a chain writes, and the recipe under it.
+            const auto warn = m::make_chain(*lib, "Warnings, counted",
+                {{"read-file", {{"file", "server.log"}}}, {"keep-lines", {{"pattern", "WARN"}}}, {"count-lines", {}}});
+            std::string e;
+            const auto ws = m::flow_script(warn, *lib, e);
+            check("flow: a chain writes one pipeline", ws && *ws == "#!/usr/bin/env bash\n# Warnings, counted\ncat -- server.log | grep -- WARN | wc -l\n",
+                  ws ? *ws : e);
+            const auto wr = m::flow_to_recipe(warn, *lib);
+            check("flow: the recipe's fields are namespaced and numbered",
+                  wr.recipe && wr.recipe->id == "flow-warnings-counted" && wr.recipe->category == "flows" &&
+                  wr.recipe->params.size() == 3 && wr.recipe->params[1].id == "n2.pattern" &&
+                  wr.recipe->params[1].label == "2. Keep lines with a pattern: Pattern" &&
+                  wr.recipe->params[1].def == "WARN" &&
+                  wr.recipe->tools == std::vector<std::string>{"cat", "grep", "wc"},
+                  wr.recipe ? wr.recipe->params[1].label : wr.error);
+            check("flow: the recipe says what it does",
+                  wr.recipe && wr.recipe->intent == "Read a file, then keep lines with a pattern, then count lines.",
+                  wr.recipe ? wr.recipe->intent : "");
+            const auto saved = m::make_chain(*lib, "s", {{"read-file", {{"file", "a"}}}, {"save-file", {{"file", "-b"}}}});
+            const auto ss = m::flow_script(saved, *lib, e);
+            check("flow: a save box redirects, and a name starting with - stays a name",
+                  ss && ss->find("cat -- a > ./-b\n") != std::string::npos, ss ? *ss : e);
+            std::string e2;
+            check("flow: a box left empty is asked for, by its numbered label",
+                  !m::flow_script(m::make_chain(*lib, "x", {{"read-file", {}}}), *lib, e2) &&
+                  e2.find("1. Read a file: File") != std::string::npos, e2);
+
+            // Checked, in words.
+            const auto first_blocking = [&](const m::Flow& f) {
+                for (const auto& p : m::check_flow(f, *lib)) if (p.blocking) return p.words;
+                return std::string();
+            };
+            const auto says = [&](const std::string& name, const m::Flow& f, const std::string& want) {
+                const auto w = first_blocking(f);
+                check("flow: check -- " + name, w.find(want) != std::string::npos, w);
+            };
+            says("empty", m::Flow{}, "The flow is empty");
+            says("starts with a filter", m::make_chain(*lib, "x", {{"keep-lines", {{"pattern", "a"}}}}), "starts with a source");
+            says("a box after a sink",
+                 m::make_chain(*lib, "x", {{"read-file", {{"file", "a"}}}, {"save-file", {{"file", "o"}}}, {"count-lines", {}}}),
+                 "nothing can come after it");
+            says("a source in the middle",
+                 m::make_chain(*lib, "x", {{"read-file", {{"file", "a"}}}, {"list-files", {}}}), "it can only come first");
+            says("a bad number", m::make_chain(*lib, "x", {{"read-file", {{"file", "a"}}}, {"first-lines", {{"count", "1; rm"}}}}),
+                 "must be a whole number");
+            {
+                auto f = m::make_chain(*lib, "x", {{"read-file", {{"file", "a"}}}, {"count-lines", {}}});
+                auto circle = f;
+                circle.nodes[0].def = "count-lines";
+                circle.wires.push_back({"n2", "n1", m::WireKind::Text});
+                says("a circle", circle, "round in a circle");
+                auto two = m::make_chain(*lib, "x", {{"read-file", {{"file", "a"}}}, {"read-file", {{"file", "b"}}}, {"count-lines", {}}});
+                two.wires = {{"n1", "n3", m::WireKind::Text}, {"n2", "n3", m::WireKind::Text}};
+                says("two wires in", two, "two wires coming in");
+                auto loose = f;
+                loose.wires.clear();
+                says("a box not wired in", loose, "Not every box is wired");
+                auto unknown = f;
+                unknown.nodes[1].def = "frobnicate";
+                says("an unknown box", unknown, "Mage does not know");
+                auto files = f;
+                files.wires[0].kind = m::WireKind::Files;
+                says("the wrong wire kind", files, "wrong kind of data");
+                auto nowhere = f;
+                nowhere.wires.push_back({"n2", "n9", m::WireKind::Text});
+                says("a wire to nowhere", nowhere, "not there");
+                const auto empty = m::check_flow(m::make_chain(*lib, "x", {{"read-file", {}}}), *lib);
+                check("flow: check -- an empty field is not blocking, and names the box",
+                      empty.size() == 1 && !empty[0].blocking && empty[0].node == "n1" &&
+                      empty[0].words.find("Read a file") != std::string::npos, empty.empty() ? "" : empty[0].words);
+                check("flow: check -- a good chain has nothing to say", m::check_flow(f, *lib).empty());
+            }
+
+            // The stack: pure edits, the wires always one chain.
+            {
+                auto f = m::make_chain(*lib, "x", {{"read-file", {{"file", "a"}}}, {"count-lines", {}}});
+                std::string id;
+                auto g = m::stack_insert(f, *lib, 1, "sort-lines", &id);
+                check("flow: stack insert -- in place, new id, wired through",
+                      id == "n3" && m::chain_order(g) == std::vector<std::string>{"n1", "n3", "n2"} && g.wires.size() == 2 &&
+                      g.find("n3")->values.at("numeric") == "false");
+                check("flow: stack edits leave the old flow alone", m::chain_order(f) == std::vector<std::string>{"n1", "n2"});
+                auto h = m::stack_move(g, *lib, "n2", 1);
+                check("flow: stack move", m::chain_order(h) == std::vector<std::string>{"n1", "n2", "n3"});
+                auto k = m::stack_remove(h, *lib, "n2");
+                check("flow: stack remove rewires the gap", m::chain_order(k) == std::vector<std::string>{"n1", "n3"} &&
+                                                            k.wires.size() == 1 && m::check_flow(k, *lib).empty());
+                check("flow: stack ids are never reused while the box lives",
+                      [&] { std::string n; m::stack_append(k, *lib, "count-lines", &n); return n == "n2"; }() &&
+                      [&] { std::string n; m::stack_append(h, *lib, "count-lines", &n); return n == "n4"; }());
+            }
+
+            // JSON round-trip.
+            {
+                auto f = m::make_chain(*lib, "Round \"trip\" é", {{"read-file", {{"file", hostile}}}, {"keep-lines", {{"pattern", "a"}}}});
+                f.nodes[1].note = "only the a's";
+                std::string pe;
+                const auto back = m::parse_flow(m::encode_flow(f), pe);
+                check("flow: JSON round-trip is exact", back && *back == f, pe);
+                check("flow: parse refuses non-JSON", !m::parse_flow("{", pe) && pe.find("not a flow file") != std::string::npos, pe);
+                check("flow: parse refuses version 2", !m::parse_flow(R"({"version":2,"nodes":[]})", pe), pe);
+                check("flow: parse refuses a field that is not text",
+                      !m::parse_flow(R"({"version":1,"nodes":[{"id":"n1","def":"read-file","values":{"file":3}}]})", pe), pe);
+            }
+
+            // Real runs, on a hostile file name: nothing injected.
+            {
+                const auto run = [&](const m::Flow& f) {
+                    std::string e3;
+                    const auto script = m::flow_script(f, *lib, e3);
+                    if (!script) return "COMPILE: " + e3;
+                    std::ofstream(base / "run.sh") << *script;
+                    std::string out;
+                    if (FILE* p = popen(("cd '" + base.string() + "' && bash run.sh 2>&1").c_str(), "r")) {
+                        char buf[256];
+                        while (fgets(buf, sizeof buf, p)) out += buf;
+                        pclose(p);
+                    }
+                    return out;
+                };
+                const std::string odd = "my 'odd' file $(touch PWNED).txt";
+                std::ofstream(base / odd) << "alpha one\nbeta it's $(x)\nALPHA two\n";
+                const auto shout = run(m::make_chain(*lib, "x", {{"read-file", {{"file", odd}}},
+                    {"keep-lines", {{"pattern", "alpha"}, {"ignore_case", "true"}}}, {"swap-characters", {}}}));
+                check("flow: run -- read, keep, shout, on a hostile name",
+                      shout == "ALPHA ONE\nALPHA TWO\n" && !fs::exists(base / "PWNED"), shout);
+                const auto lit = run(m::make_chain(*lib, "x", {{"read-file", {{"file", odd}}},
+                    {"keep-lines", {{"pattern", "it's $(x)"}}}, {"replace-text", {{"find", "$(x)"}, {"with", "a&b/c"}}}}));
+                check("flow: run -- quotes, $( ), & and / pass as text", lit == "beta it's a&b/c\n" && !fs::exists(base / "PWNED"), lit);
+                std::ofstream(base / "d.csv") << "ann,Boston\nbob,Austin\ncy,Boston\ndee,Austin\neve,Boston\n";
+                const auto top = run(m::make_chain(*lib, "x", {{"read-file", {{"file", "d.csv"}}},
+                    {"pick-column", {{"column", "2"}, {"separator", ","}}}, {"sort-lines", {}},
+                    {"squash-repeats", {{"count", "true"}}}, {"sort-lines", {{"numeric", "true"}, {"reverse", "true"}}},
+                    {"first-lines", {{"count", "1"}}}}));
+                check("flow: run -- a six-box chain counts the top city", top == "      3 Boston\n", top);
+                const auto cut = run(m::make_chain(*lib, "x", {{"read-file", {{"file", "d.csv"}}},
+                    {"cut-fields", {{"separator", ","}, {"fields", "1"}}}, {"last-lines", {{"count", "2"}}},
+                    {"save-file", {{"file", "out list.txt"}}}}));
+                std::ifstream saved_in(base / "out list.txt");
+                std::stringstream sb; sb << saved_in.rdbuf();
+                check("flow: run -- cut, tail, save to a file", cut.empty() && sb.str() == "dee\neve\n", cut + sb.str());
+                run(m::make_chain(*lib, "x", {{"read-file", {{"file", "d.csv"}}}, {"first-lines", {{"count", "1"}}},
+                    {"append-file", {{"file", "out list.txt"}}}}));
+                std::ifstream again(base / "out list.txt");
+                std::stringstream ab; ab << again.rdbuf();
+                check("flow: run -- add to the end of a file", ab.str() == "dee\neve\nann,Boston\n", ab.str());
+                fs::create_directories(base / "tree" / "sub dir");
+                std::ofstream(base / "tree" / "sub dir" / "a b.txt") << "x";
+                std::ofstream(base / "tree" / "c.log") << "y";
+                const auto listed = run(m::make_chain(*lib, "x", {{"list-files", {{"folder", "tree"}, {"pattern", "*.txt"}}},
+                    {"count-lines", {}}}));
+                check("flow: run -- list files by pattern (the * is find's, not the shell's)", listed == "1\n", listed);
+                std::ofstream(base / "crlf.txt") << "a1\r\nb2\r\n";
+                const auto clean = run(m::make_chain(*lib, "x", {{"read-file", {{"file", "crlf.txt"}}}, {"delete-characters", {}},
+                    {"drop-lines", {{"pattern", "B"}, {"ignore_case", "true"}}}}));
+                check("flow: run -- strip Windows line ends, drop a line", clean == "a1\n", clean);
+            }
+            fs::remove_all(base);
+        }
+    }
+#endif
 
     // -- About (s006b): every linked library is credited -------------------------
     {

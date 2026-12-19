@@ -66,6 +66,10 @@ add_library(mage_core STATIC
     # The PLANNER's GTK-free half (milestone 5, s006): the plan's JSON schema,
     # the request, and plan -> recipe, checked. docs/claude-planner.md.
     src/model/Plan.cpp
+    # The FLOW EDITOR's graph (s012, F1 on the flow branch): boxes of work as
+    # data (resources/flow/nodes.json), wired into a chain, compiled to a
+    # recipe. docs/flow-editor.md.
+    src/model/Flow.cpp
 )
 target_include_directories(mage_core PUBLIC include)
 target_compile_definitions(mage_core PRIVATE MAGE_VERSION="${PROJECT_VERSION}")
@@ -82,6 +86,7 @@ target_compile_definitions(mage_selftest PRIVATE
     MAGE_CATALOG_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/catalog.json"
     MAGE_LOOK_CSS="${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css"
     MAGE_RECIPES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/recipes/recipes.json"
+    MAGE_NODES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/flow/nodes.json"
     MAGE_CMAKELISTS="${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt")
 
 # ── App resources (gresource) -- the RESOURCE-PIPELINE paradigm ────────────────
@@ -100,7 +105,8 @@ file(GLOB MAGE_RESOURCE_FILES
      "${CMAKE_CURRENT_SOURCE_DIR}/data/io.github.scott8420.Mage.svg"
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/*.json"
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css"
-     "${CMAKE_CURRENT_SOURCE_DIR}/resources/recipes/*.json")
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/recipes/*.json"
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/flow/*.json")
 add_custom_command(
     OUTPUT  "${MAGE_RESOURCES_C}"
     COMMAND "${GLIB_COMPILE_RESOURCES}"

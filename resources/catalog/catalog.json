@@ -211,6 +211,22 @@
       ]
     },
     {
+      "name": "cat",
+      "category": "text",
+      "summary": "Print a file's lines, or join several files into one stream.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-n",
+          "what": "number the lines"
+        },
+        {
+          "flag": "-A",
+          "what": "show tabs and line ends"
+        }
+      ]
+    },
+    {
       "name": "head",
       "category": "text",
       "summary": "Show the first lines of a file.",

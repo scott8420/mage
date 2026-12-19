@@ -25,5 +25,7 @@
     <file alias="look.css">look.css</file>
     <!-- s004: the Grimoire's curated recipes (model/Recipe.hpp). -->
     <file alias="recipes.json">recipes/recipes.json</file>
+    <!-- s012: the flow editor's boxes (model/Flow.hpp). F2 reads them. -->
+    <file alias="nodes.json">flow/nodes.json</file>
   </gresource>
 </gresources>
