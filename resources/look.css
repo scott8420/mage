@@ -268,3 +268,11 @@ window.look.tint-emerald button.act {
 window.look .flow-box { border: 1px solid alpha(currentColor, 0.10); }
 window.look .flow-box.selected-box { border-color: alpha(currentColor, 0.55); }
 .flow-box.selected-box { outline: 1px solid alpha(currentColor, 0.4); }
+
+/* s014: the flow canvas. Tiles with a coloured head band; dots are drawn over them. */
+.flow-tile { background-color: rgba(10, 40, 50, 0.92); border-radius: 12px; border: 2px solid rgba(255,255,255,0.12); padding: 0 10px 8px 10px; }
+.flow-tile .tile-head { margin: 0 -10px 4px -10px; padding: 4px 18px 4px 20px; border-radius: 10px 10px 0 0; }
+.flow-tile.tile-source .tile-head, .flow-tile.tile-sink .tile-head { background-color: rgba(70, 150, 230, 0.85); }
+.flow-tile.tile-filter .tile-head { background-color: rgba(80, 170, 110, 0.85); }
+.flow-tile.selected-box { border-color: rgba(255,255,255,0.75); }
+.flow-canvas { background-image: radial-gradient(circle, rgba(255,255,255,0.10) 1px, transparent 1.5px); background-size: 24px 24px; }

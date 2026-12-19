@@ -1,6 +1,9 @@
 #pragma once
-// FlowPage -- s013, stage F2 of the flow editor (docs/flow-editor.md): draw
-// the pipeline as a STACK of boxes (Scott, s012: stack first, canvas at F5).
+// FlowPage -- the flow editor (docs/flow-editor.md). s013 (F2) drew the
+// pipeline as a stack; s014 (F3) makes it a CANVAS (Scott: "flowing like a
+// mindmap"): tiles placed anywhere, folded to a title and one line, opened to
+// show their insides; the person drags wires from an output dot to an input
+// dot, and dropping a wire on empty canvas offers the boxes that fit there.
 //
 //   boxes      | [title of the flow]        New  Open…  Save  Save as…
 //   (palette)  | ┌ 1 Read a file      cat ┐  ↑ ↓ ✕
@@ -26,6 +29,10 @@
 #include "model/Concept.hpp"
 #include "TeachBar.hpp"
 
+#include <gtkmm/drawingarea.h>
+#include <gtkmm/fixed.h>
+#include <gtkmm/overlay.h>
+
 #include <functional>
 #include <map>
 #include <memory>
@@ -34,7 +41,8 @@
 #include <string_view>
 #include <vector>
 
-namespace Gtk { class Entry; class Label; class ListBoxRow; class Widget; }
+namespace Gtk { class Entry; class Label; class ListBoxRow; class Widget; class GestureDrag; }
+namespace Cairo { class Context; }
 
 namespace mage {
 
@@ -88,7 +96,14 @@ private:
     void add_box(const std::string& def);
     void repaint(bool rebuild_cards);
     void rebuild_palette();
-    void rebuild_cards();
+    void rebuild_canvas();
+    Gtk::Widget* build_tile(const model::Node& n, const model::NodeDef* d);
+    void draw_wires(const Cairo::RefPtr<Cairo::Context>& cr, int w, int h);
+    // Port geometry, from where the tiles really are (Fixed + allocation).
+    bool tile_box(const std::string& id, double& x, double& y, double& w) const;
+    bool port_at(double x, double y, std::string& node, bool& is_out, double reach = 11) const;
+    void offer_boxes(const std::string& from, double x, double y);   // a wire dropped on empty canvas
+    void grow_canvas();
     void repaint_script();
     void repaint_cards_state();   // selection, lines on each card (no rebuild)
     void pick_path(const model::Param& p, Gtk::Entry* entry);
@@ -119,15 +134,26 @@ private:
     bool                      m_revealed = false;
     std::map<std::string, std::string> m_preview_out;   // box id -> markup of its stage
 
-    struct Card {
+    struct Card {   // one tile on the canvas
         std::string  id;
         Gtk::Widget* frame = nullptr;
-        Gtk::Label*  line = nullptr;      // the bash it stands for (Teach)
-        Gtk::Label*  idea = nullptr;      // "Idea: Pipes" (Teach)
-        Gtk::Label*  out = nullptr;       // the preview
+        Gtk::Label*  summary = nullptr;   // folded: the bash it stands for, short
+        Gtk::Label*  line = nullptr;      // open: the bash it stands for (Teach)
+        Gtk::Label*  idea = nullptr;      // open: "Idea: Pipes" (Teach)
+        Gtk::Label*  out = nullptr;       // the preview (open: all; folded: "8 lines")
         std::map<std::string, Gtk::Entry*> entries;   // param id -> entry (text kinds)
     };
     std::vector<Card> m_cards;
+
+    // A wire being drawn: from an output dot (or picked up off an input dot).
+    struct Wiring {
+        bool        on = false;
+        std::string from;            // the box the wire comes out of
+        std::string lifted_to;       // picked up off this box's input ("" = new wire)
+        double      x = 0, y = 0;    // the pointer, in canvas coordinates
+        double      sx = 0, sy = 0;  // where the drag started
+    } m_wiring;
+    double m_move_x = 0, m_move_y = 0;   // a tile drag: where the tile started
 
     struct PaletteRow { std::string def; Gtk::ListBoxRow* row = nullptr; };
     std::vector<PaletteRow> m_palette_rows;
@@ -138,7 +164,15 @@ private:
     widgets::Button         m_new, m_open, m_save, m_save_as;
     widgets::ScrolledWindow m_scroll;
     widgets::Box            m_main;
-    widgets::Box            m_cards_box;
+    Gtk::Overlay            m_canvas;
+    Gtk::Fixed              m_fixed;
+    Gtk::DrawingArea        m_wires;
+    widgets::ScrolledWindow m_canvas_scroll;
+    // "Add a box here": a small card on the canvas where a wire was dropped.
+    // (Not a popover: under a drag's release a popover closed at once.)
+    Gtk::Box                m_offer{Gtk::Orientation::VERTICAL, 2};
+    bool                    m_offer_shown = false;
+    void hide_offer();
     widgets::Label          m_empty;
     widgets::Label          m_problems;
     TeachBar                m_teach_bar;

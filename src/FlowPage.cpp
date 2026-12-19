@@ -6,20 +6,28 @@
 #include <gtkmm/alertdialog.h>
 #include <gtkmm/checkbutton.h>
 #include <gtkmm/entry.h>
+#include <gtkmm/eventcontrollerkey.h>
+#include <gtkmm/textview.h>
+#include <gdk/gdkkeysyms.h>
 #include <gtkmm/eventcontrollerfocus.h>
 #include <gtkmm/filedialog.h>
 #include <gtkmm/filefilter.h>
 #include <gtkmm/gestureclick.h>
+#include <gtkmm/gesturedrag.h>
 #include <gtkmm/grid.h>
 #include <gtkmm/label.h>
 #include <gtkmm/listboxrow.h>
+#include <gtkmm/scrolledwindow.h>
 #include <gtkmm/separator.h>
 #include <gtkmm/window.h>
 #include <giomm/file.h>
 #include <giomm/liststore.h>
+#include <glibmm/main.h>
 #include <glibmm/markup.h>
 
+#include <cmath>
 #include <filesystem>
+#include <regex>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -57,7 +65,7 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
       m_save_as("shell.flow.save_as", "Save as…"),
       m_scroll("shell.flow.scroll"),
       m_main("shell.flow.main", Gtk::Orientation::VERTICAL, 10),
-      m_cards_box("shell.flow.cards", Gtk::Orientation::VERTICAL, 0),
+      m_canvas_scroll("shell.flow.canvas"),
       m_empty("shell.flow.empty"),
       m_problems("shell.flow.problems"),
       m_teach_bar("shell.flow.teach"),
@@ -73,8 +81,9 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     left->set_margin(12);
     left->set_size_request(250, -1);
     left->append(*text_label("<b>Boxes</b>"));
-    left->append(*text_label("<small>Pick one to add it under the chosen box (or at the end). "
-                             "Each box is one tool; the wires are pipes.</small>", "dim"));
+    left->append(*text_label("<small>Pick one to add it after the chosen box, wired in. Or drag a wire out of "
+                             "a box's right-hand dot and let go on empty canvas. Each box is one tool; the "
+                             "wires are pipes.</small>", "dim"));
     m_palette.set_selection_mode(Gtk::SelectionMode::NONE);
     m_palette.add_css_class("navigation-sidebar");
     m_palette.signal_row_activated().connect([this](Gtk::ListBoxRow* row) {
@@ -122,10 +131,114 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_empty.set_wrap(true);
     m_empty.add_css_class("detail");
     m_empty.set_markup("<b>Start with a source.</b> Pick <b>Read a file</b> or <b>List files in a folder</b> on the "
-                       "left, then add boxes under it: each one takes the lines the box above gives it, does one "
-                       "thing, and passes the result down. Mage writes the bash as you go.");
+                       "left, then add boxes after it: each one takes the lines the box before it gives it, does "
+                       "one thing, and passes the result on along the wire. Mage writes the bash as you go.");
     m_main.append(m_empty);
-    m_main.append(m_cards_box);
+    // The canvas: tiles in a Fixed, the wires and dots drawn over them (the
+    // drawing never takes a click; the Fixed hears the dots in its capture phase).
+    m_fixed.add_css_class("flow-canvas");
+    m_canvas.set_child(m_fixed);
+    m_wires.set_can_target(false);
+    m_wires.set_draw_func(sigc::mem_fun(*this, &FlowPage::draw_wires));
+    m_canvas.add_overlay(m_wires);
+    m_canvas_scroll.set_child(m_canvas);
+    m_canvas_scroll.set_policy(Gtk::PolicyType::AUTOMATIC, Gtk::PolicyType::AUTOMATIC);
+    m_canvas_scroll.set_min_content_height(380);
+    m_canvas_scroll.set_propagate_natural_height(true);
+    m_canvas_scroll.set_max_content_height(640);
+    m_canvas_scroll.add_css_class("detail");
+    m_main.append(m_canvas_scroll);
+
+    auto wiring = Gtk::GestureDrag::create();
+    wiring->set_propagation_phase(Gtk::PropagationPhase::CAPTURE);
+    wiring->signal_drag_begin().connect([this, w = wiring.get()](double x, double y) {
+        std::string node;
+        bool is_out = false;
+        if (!port_at(x, y, node, is_out)) { w->set_state(Gtk::EventSequenceState::DENIED); return; }
+        m_wiring = {};
+        if (is_out) {
+            m_wiring.from = node;
+        } else {
+            // Grab the wire coming into this dot, to move it or drop it.
+            const model::Wire* in = nullptr;
+            for (const auto& wi : m_store.flow.wires) if (wi.to == node) in = &wi;
+            if (!in) { w->set_state(Gtk::EventSequenceState::DENIED); return; }
+            m_wiring.from = in->from;
+            m_wiring.lifted_to = node;
+        }
+        w->set_state(Gtk::EventSequenceState::CLAIMED);
+        m_wiring.on = true;
+        m_wiring.sx = m_wiring.x = x;
+        m_wiring.sy = m_wiring.y = y;
+        select(m_wiring.from);
+        m_wires.queue_draw();
+    });
+    wiring->signal_drag_update().connect([this](double dx, double dy) {
+        if (!m_wiring.on) return;
+        m_wiring.x = m_wiring.sx + dx;
+        m_wiring.y = m_wiring.sy + dy;
+        m_wires.queue_draw();
+    });
+    wiring->signal_drag_end().connect([this](double dx, double dy) {
+        if (!m_wiring.on || !m_lib) return;
+        const Wiring wr = m_wiring;
+        m_wiring.on = false;
+        m_wires.queue_draw();
+        const double x = wr.sx + dx, y = wr.sy + dy;
+        std::string node;
+        bool is_out = false;
+        const auto* from = m_store.flow.find(wr.from);
+        const auto* fd = from ? m_lib->find(from->def) : nullptr;
+        const std::string from_name = fd ? fd->title : wr.from;
+        if (port_at(x, y, node, is_out, 18) && !is_out) {
+            if (node == wr.lifted_to) return;   // put back where it was
+            std::string why;
+            model::Flow next = m_store.flow;
+            if (!wr.lifted_to.empty()) next = model::disconnect(next, wr.from, wr.lifted_to);
+            if (!model::can_connect(next, *m_lib, wr.from, node, &why)) {
+                m_preview_note.set_markup(std::string("<span foreground=\"") + kRed + "\">" + esc(why) + "</span>");
+                m_preview_note.set_visible(true);
+                return;
+            }
+            const auto* to = m_store.flow.find(node);
+            const auto* td = to ? m_lib->find(to->def) : nullptr;
+            edit("Wire " + quoted(from_name) + " to " + quoted(td ? td->title : node),
+                 model::connect(next, *m_lib, wr.from, node), {}, true, node);
+            return;
+        }
+        if (!wr.lifted_to.empty()) {   // picked up and dropped on nothing: the wire goes
+            edit("Unwire " + quoted(from_name), model::disconnect(m_store.flow, wr.from, wr.lifted_to), {}, true);
+            return;
+        }
+        if (std::hypot(dx, dy) > 24) offer_boxes(wr.from, x, y);
+    });
+    m_fixed.add_controller(wiring);
+    auto background = Gtk::GestureClick::create();
+    background->signal_pressed().connect([this](int, double x, double y) {
+        // A press inside the card is the card's own (its buttons act on release).
+        if (auto* w = m_fixed.pick(x, y); w && (w == &m_offer || w->is_ancestor(m_offer))) return;
+        hide_offer();
+    });
+    m_fixed.add_controller(background);
+
+    // Delete removes the chosen box -- unless the keyboard is in a field.
+    auto keys = Gtk::EventControllerKey::create();
+    keys->signal_key_pressed().connect([this](guint keyval, guint, Gdk::ModifierType) {
+        if (keyval == GDK_KEY_Escape && m_offer_shown) { hide_offer(); return true; }
+        if (keyval != GDK_KEY_Delete || m_selected.empty() || !m_lib) return false;
+        if (auto* root = get_root())
+            if (auto* fw = root->get_focus(); fw && (dynamic_cast<Gtk::Editable*>(fw) || dynamic_cast<Gtk::TextView*>(fw)))
+                return false;
+        const auto* n = m_store.flow.find(m_selected);
+        const auto* d = n ? m_lib->find(n->def) : nullptr;
+        edit("Remove " + quoted(d ? d->title : m_selected), model::remove_node(m_store.flow, *m_lib, m_selected), {}, true,
+             std::string());
+        return true;
+    }, false);
+    add_controller(keys);
+
+    m_offer.add_css_class("flow-tile");
+    m_offer.add_css_class("flow-offer");
 
     m_problems.set_xalign(0.0f);
     m_problems.set_wrap(true);
@@ -225,6 +338,7 @@ void FlowPage::refresh_needs() {
 void FlowPage::edit(const std::string& label, const model::Flow& next, const std::string& merge_key,
                     bool rebuild, std::optional<std::string> select_after) {
     if (next == m_store.flow) return;
+    hide_offer();
     m_journal.run(label, {"flow"}, [&] {
         m_store.put("flow", next);
         if (select_after) m_selected = *select_after;
@@ -259,13 +373,83 @@ void FlowPage::add_box(const std::string& def) {
     if (!m_lib) return;
     const auto* d = m_lib->find(def);
     if (!d) return;
-    const auto order = model::chain_order(m_store.flow);
-    std::size_t at = m_store.flow.nodes.size();
-    for (std::size_t i = 0; i < order.size(); ++i)
-        if (order[i] == m_selected) at = i + 1;
+    const model::Flow& f = m_store.flow;
+    // After the chosen box (or the end of the chain): wired in, one step right.
+    std::string after = m_selected;
+    if (after.empty() || !f.find(after)) {
+        const auto order = model::chain_order(f);
+        after = !order.empty() ? order.back() : (f.nodes.empty() ? std::string() : f.nodes.back().id);
+    }
     std::string id;
-    const auto next = model::stack_insert(m_store.flow, *m_lib, at, def, &id);
+    model::Flow next;
+    if (const auto* a = f.find(after)) {
+        next = model::insert_after(f, *m_lib, after, def, a->x + model::kTileStep, a->y, &id);
+        // Whatever it pushed aside moves one step right too.
+        for (const auto& w : next.wires)
+            if (w.from == id)
+                if (const auto* b = next.find(w.to); b && b->x < a->x + 2 * model::kTileStep)
+                    for (auto& n : next.nodes)
+                        if (n.x >= a->x + model::kTileStep && n.id != id) n.x += model::kTileStep;
+    } else {
+        next = model::add_node(f, *m_lib, def, 40, 40, &id);
+    }
     edit("Add " + quoted(d->title), next, {}, true, id);
+}
+
+void FlowPage::hide_offer() {
+    if (!m_offer_shown) return;
+    m_fixed.remove(m_offer);
+    m_offer_shown = false;
+}
+
+void FlowPage::offer_boxes(const std::string& from, double x, double y) {
+    if (!m_lib) return;
+    const auto* n = m_store.flow.find(from);
+    const auto* d = n ? m_lib->find(n->def) : nullptr;
+    if (!d || !d->out) return;
+    hide_offer();
+    while (auto* c = m_offer.get_first_child()) m_offer.remove(*c);
+    auto head = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 4);
+    head->add_css_class("tile-head");
+    auto t = text_label("<b>Add a box here</b>");
+    t->set_hexpand(true);
+    head->append(*t);
+    auto close = Gtk::make_managed<Gtk::Button>();
+    close->set_icon_name("window-close-symbolic");
+    close->add_css_class("flat");
+    close->set_tooltip_text("Never mind (Esc)");
+    close->signal_clicked().connect([this] { hide_offer(); });
+    head->append(*close);
+    m_offer.append(*head);
+    auto list = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 0);
+    auto scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
+    scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
+    scroll->set_min_content_height(230);
+    scroll->set_max_content_height(230);
+    scroll->set_propagate_natural_height(true);
+    scroll->set_child(*list);
+    m_offer.append(*scroll);
+    for (const auto* fit : model::fits_after(*m_lib, d->out)) {
+        auto b = Gtk::make_managed<Gtk::Button>(fit->title);
+        b->add_css_class("flat");
+        if (auto* l = dynamic_cast<Gtk::Label*>(b->get_child())) l->set_xalign(0.0f);
+        b->set_tooltip_text(fit->what);
+        b->signal_clicked().connect([this, from, def = fit->id, title = fit->title, x, y] {
+            hide_offer();
+            std::string id;
+            const auto next = model::insert_after(m_store.flow, *m_lib, from, def, x, std::max(0.0, y - 22), &id);
+            edit("Add " + quoted(title), next, {}, true, id);
+        });
+        list->append(*b);
+    }
+    m_fixed.put(m_offer, std::max(0.0, x - 10), std::max(0.0, y - 10));
+    m_offer_shown = true;
+    // Room for it: the canvas grows to hold the card.
+    int cw = 0, ch = 0;
+    m_fixed.get_size_request(cw, ch);
+    m_fixed.set_size_request(std::max(cw, static_cast<int>(x) + 280), std::max(ch, static_cast<int>(y) + 320));
+    if (auto lg = log::get(log::Area::Shell))
+        lg->info("flow: offer {} boxes at {:.0f},{:.0f}", model::fits_after(*m_lib, d->out).size(), x, y);
 }
 
 void FlowPage::select(const std::string& id) {
@@ -280,7 +464,7 @@ void FlowPage::repaint(bool rebuild) {
     m_painting = true;
     if (m_title.get_text().raw() != m_store.flow.title) m_title.set_text(m_store.flow.title);
     m_painting = false;
-    if (rebuild) rebuild_cards();
+    if (rebuild) rebuild_canvas();
     repaint_cards_state();
     repaint_script();
     m_file.set_text(display_name() + (dirty() ? "  \u2022  not saved" : ""));
@@ -335,88 +519,108 @@ void FlowPage::rebuild_palette() {
     }
 }
 
-void FlowPage::rebuild_cards() {
+void FlowPage::rebuild_canvas() {
+    hide_offer();
     m_painting = true;
-    while (auto* c = m_cards_box.get_first_child()) m_cards_box.remove(*c);
+    for (auto& c : m_cards)
+        if (c.frame) m_fixed.remove(*c.frame);
     m_cards.clear();
     const model::Flow& f = m_store.flow;
-    auto order = model::chain_order(f);
-    if (order.empty())   // not one chain (a hand-edited file): show them as listed
-        for (const auto& n : f.nodes) order.push_back(n.id);
-    m_empty.set_visible(order.empty());
-
-    std::size_t number = 0;
-    for (const auto& id : order) {
-        const model::Node& n = *f.find(id);
+    m_empty.set_visible(f.nodes.empty());
+    m_canvas_scroll.set_visible(!f.nodes.empty());
+    for (const auto& n : f.nodes) {
         const model::NodeDef* d = m_lib ? m_lib->find(n.def) : nullptr;
-        ++number;
-        if (number > 1) {
-            const bool redirect = d && d->join == model::Join::Redirect;
-            auto arrow = Gtk::make_managed<Gtk::Label>();
-            arrow->set_markup(std::string("<span size=\"large\" alpha=\"70%\">\u2193</span>  <tt><span alpha=\"55%\">") +
-                              (redirect ? "&gt;" : "|") + "</span></tt>");
-            arrow->set_tooltip_text(redirect ? "Into a file: the lines go to a file instead of the screen"
-                                             : "A pipe: the box above's output is this box's input");
-            arrow->set_margin_top(2);
-            arrow->set_margin_bottom(2);
-            m_cards_box.append(*arrow);
-        }
+        Gtk::Widget* tile = build_tile(n, d);
+        m_fixed.put(*tile, n.x, n.y);
+    }
+    grow_canvas();
+    m_painting = false;
+    m_wires.queue_draw();
+}
 
-        Card card;
-        card.id = id;
-        auto frame = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 6);
-        frame->add_css_class("detail");
-        frame->add_css_class("flow-box");
-        card.frame = frame;
-        auto click = Gtk::GestureClick::create();
-        click->signal_pressed().connect([this, id](int, double, double) { select(id); });
-        frame->add_controller(click);
+void FlowPage::grow_canvas() {
+    double w = 600, h = 360;
+    for (const auto& n : m_store.flow.nodes) {
+        w = std::max(w, n.x + model::kTileStep + 300);
+        h = std::max(h, n.y + (n.open ? 520 : 160));
+    }
+    m_fixed.set_size_request(static_cast<int>(w), static_cast<int>(h));
+}
 
-        // Head: number, title, tool, and the stack verbs.
-        auto head = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
-        auto num = Gtk::make_managed<Gtk::Label>();
-        num->set_markup("<span alpha=\"60%\"><b>" + std::to_string(number) + "</b></span>");
-        head->append(*num);
-        auto title = text_label("<b>" + esc(d ? d->title : n.def) + "</b>" +
-                                (d && !d->tool.empty() ? "   <small><tt><span alpha=\"60%\">" + esc(d->tool) +
-                                                         "</span></tt></small>" : std::string()));
-        title->set_hexpand(true);
-        head->append(*title);
-        const auto verb = [&](const char* icon, const char* tip, std::function<void()> fn) {
-            auto b = Gtk::make_managed<Gtk::Button>();
-            b->set_icon_name(icon);
-            b->add_css_class("flat");
-            b->set_tooltip_text(tip);
-            b->signal_clicked().connect(std::move(fn));
-            head->append(*b);
-            return b;
-        };
-        const std::string name = d ? d->title : n.def;
-        auto up = verb("go-up-symbolic", "Move up", [this, id, name, number] {
-            if (number < 2 || !m_lib) return;
-            edit("Move " + quoted(name) + " up", model::stack_move(m_store.flow, *m_lib, id, number - 2), {}, true, id);
-        });
-        up->set_sensitive(number > 1);
-        auto down = verb("go-down-symbolic", "Move down", [this, id, name, number] {
-            if (!m_lib) return;
-            edit("Move " + quoted(name) + " down", model::stack_move(m_store.flow, *m_lib, id, number), {}, true, id);
-        });
-        down->set_sensitive(number < order.size());
-        verb("window-close-symbolic", "Remove this box", [this, id, name, number, order] {
-            if (!m_lib) return;
-            // The box above takes the selection (or the one below, for the first).
-            const std::string next_sel = number >= 2 ? order[number - 2] : (order.size() > 1 ? order[1] : std::string());
-            edit("Remove " + quoted(name), model::stack_remove(m_store.flow, *m_lib, id), {}, true, next_sel);
-        });
-        frame->append(*head);
+Gtk::Widget* FlowPage::build_tile(const model::Node& n, const model::NodeDef* d) {
+    const std::string id = n.id;
+    Card card;
+    card.id = id;
+    auto frame = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 4);
+    frame->add_css_class("flow-tile");
+    frame->add_css_class(!d ? "tile-filter" : d->kind == model::NodeKind::Source ? "tile-source"
+                                            : d->kind == model::NodeKind::Sink   ? "tile-sink" : "tile-filter");
+    frame->set_size_request(n.open ? 320 : 220, -1);
+    card.frame = frame;
+    auto click = Gtk::GestureClick::create();
+    click->signal_pressed().connect([this, id](int, double, double) { select(id); });
+    frame->add_controller(click);
 
+    // Head: the band you drag by -- title, tool, open / fold, remove.
+    auto head = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 4);
+    head->add_css_class("tile-head");
+    const std::string name = d ? d->title : n.def;
+    auto title = text_label("<b>" + esc(name) + "</b>" +
+                            (d && !d->tool.empty() ? "  <small><tt><span alpha=\"70%\">" + esc(d->tool) +
+                                                     "</span></tt></small>" : std::string()));
+    title->set_wrap(false);
+    title->set_ellipsize(Pango::EllipsizeMode::END);
+    title->set_hexpand(true);
+    head->append(*title);
+    auto fold = Gtk::make_managed<Gtk::Button>();
+    fold->set_icon_name(n.open ? "pan-down-symbolic" : "pan-end-symbolic");
+    fold->add_css_class("flat");
+    fold->set_tooltip_text(n.open ? "Fold this box" : "Open this box: its fields and what comes out");
+    fold->signal_clicked().connect([this, id, name, open = n.open] {
+        model::Flow next = model::set_open(m_store.flow, id, !open);
+        if (!open) next = model::make_room(next, id, 110);   // an open tile is wider: the ones to its right step aside
+        edit((open ? "Fold " : "Open ") + quoted(name), next, {}, true, id);
+    });
+    head->append(*fold);
+    auto del = Gtk::make_managed<Gtk::Button>();
+    del->set_icon_name("window-close-symbolic");
+    del->add_css_class("flat");
+    del->set_tooltip_text("Remove this box (Delete)");
+    del->signal_clicked().connect([this, id, name] {
+        if (!m_lib) return;
+        edit("Remove " + quoted(name), model::remove_node(m_store.flow, *m_lib, id), {}, true, std::string());
+    });
+    head->append(*del);
+    auto move = Gtk::GestureDrag::create();
+    move->signal_drag_begin().connect([this, id, frame](double, double) {
+        select(id);
+        m_fixed.get_child_position(*frame, m_move_x, m_move_y);
+    });
+    move->signal_drag_update().connect([this, frame](double dx, double dy) {
+        m_fixed.move(*frame, std::max(0.0, m_move_x + dx), std::max(0.0, m_move_y + dy));
+        m_wires.queue_draw();
+    });
+    move->signal_drag_end().connect([this, id, name](double dx, double dy) {
+        if (std::hypot(dx, dy) < 3) return;
+        model::Flow next = model::move_node(m_store.flow, id, m_move_x + dx, m_move_y + dy);
+        edit("Move " + quoted(name), next, {}, false, id);
+        grow_canvas();
+    });
+    head->add_controller(move);
+    frame->append(*head);
+
+    // Folded: one line -- the bash it stands for -- and the preview's count.
+    card.summary = text_label("");
+    card.summary->set_wrap(false);
+    card.summary->set_ellipsize(Pango::EllipsizeMode::END);
+    frame->append(*card.summary);
+
+    if (n.open) {
         if (d && !d->what.empty()) frame->append(*text_label("<small>" + esc(d->what) + "</small>", "dim"));
-
-        // Fields.
         if (d && !d->params.empty()) {
             auto grid = Gtk::make_managed<Gtk::Grid>();
             grid->set_row_spacing(6);
-            grid->set_column_spacing(10);
+            grid->set_column_spacing(8);
             int row = 0;
             for (const auto& p : d->params) {
                 const auto it = n.values.find(p.id);
@@ -430,13 +634,13 @@ void FlowPage::rebuild_cards() {
                         edit((cb->get_active() ? "Tick " : "Untick ") + quoted(label),
                              model::set_value(m_store.flow, id, pid, cb->get_active() ? "true" : "false"), {}, false, id);
                     });
-                    grid->attach(*cb, 1, row++, 2, 1);
+                    grid->attach(*cb, 0, row++, 3, 1);
                     continue;
                 }
                 auto lab = Gtk::make_managed<Gtk::Label>(p.label + (p.optional ? "" : " *"));
-                lab->set_xalign(1.0f);
+                lab->set_xalign(0.0f);
                 lab->add_css_class("dim");
-                grid->attach(*lab, 0, row, 1, 1);
+                grid->attach(*lab, 0, row++, 3, 1);
                 auto entry = Gtk::make_managed<Gtk::Entry>();
                 entry->set_text(val);
                 entry->set_hexpand(true);
@@ -452,47 +656,130 @@ void FlowPage::rebuild_cards() {
                 card.entries[p.id] = entry;
                 if (p.kind == model::ParamKind::File || p.kind == model::ParamKind::Folder ||
                     p.kind == model::ParamKind::Save) {
-                    grid->attach(*entry, 1, row, 1, 1);
+                    grid->attach(*entry, 0, row, 2, 1);
                     auto pick = Gtk::make_managed<Gtk::Button>("…");
                     pick->set_tooltip_text(p.kind == model::ParamKind::Folder ? "Choose a folder" : "Choose a file");
                     pick->signal_clicked().connect([this, p, entry] { pick_path(p, entry); });
                     grid->attach(*pick, 2, row, 1, 1);
                 } else {
-                    grid->attach(*entry, 1, row, 2, 1);
+                    grid->attach(*entry, 0, row, 3, 1);
                 }
                 ++row;
             }
             frame->append(*grid);
         }
-
-        // Teach: the bash this box stands for, and the idea behind it.
-        card.line = text_label("");
-        card.line->set_selectable(true);
-        card.line->set_focusable(false);
-        frame->append(*card.line);
-        card.idea = text_label("");
-        card.idea->signal_activate_link().connect([this](const Glib::ustring& uri) {
-            const std::string u = uri;
-            if (u.rfind("concept:", 0) == 0 && on_concept) on_concept(u.substr(8));
-            return true;
-        }, false);
-        frame->append(*card.idea);
-        if (d && !d->concept_id.empty())
-            if (const auto* c = model::find_concept(d->concept_id))
-                card.idea->set_markup("<small>Idea: <a href=\"concept:" + esc(c->id) + "\">" + esc(c->title) +
-                                      "</a> \u2014 " + esc(c->line) + "</small>");
-
-        // The preview, after Preview.
-        card.out = text_label("");
-        card.out->set_selectable(true);
-        card.out->set_focusable(false);
-        card.out->add_css_class("pipe-stage");
-        frame->append(*card.out);
-
-        m_cards_box.append(*frame);
-        m_cards.push_back(std::move(card));
     }
-    m_painting = false;
+    card.line = text_label("");
+    card.line->set_selectable(true);
+    card.line->set_focusable(false);
+    frame->append(*card.line);
+    card.idea = text_label("");
+    card.idea->signal_activate_link().connect([this](const Glib::ustring& uri) {
+        const std::string u = uri;
+        if (u.rfind("concept:", 0) == 0 && on_concept) on_concept(u.substr(8));
+        return true;
+    }, false);
+    frame->append(*card.idea);
+    if (n.open && d && !d->concept_id.empty())
+        if (const auto* c = model::find_concept(d->concept_id))
+            card.idea->set_markup("<small>Idea: <a href=\"concept:" + esc(c->id) + "\">" + esc(c->title) +
+                                  "</a> \u2014 " + esc(c->line) + "</small>");
+    card.out = text_label("");
+    card.out->set_selectable(true);
+    card.out->set_focusable(false);
+    card.out->add_css_class("pipe-stage");
+    frame->append(*card.out);
+    m_cards.push_back(std::move(card));
+    return frame;
+}
+
+bool FlowPage::tile_box(const std::string& id, double& x, double& y, double& w) const {
+    for (const auto& c : m_cards)
+        if (c.id == id && c.frame) {
+            const_cast<Gtk::Fixed&>(m_fixed).get_child_position(*c.frame, x, y);
+            w = c.frame->get_width();
+            if (w <= 0) w = 220;
+            return true;
+        }
+    return false;
+}
+
+namespace { constexpr double kPortY = 20; }   // the dots sit on the head band
+
+bool FlowPage::port_at(double px, double py, std::string& node, bool& is_out, double reach) const {
+    if (!m_lib) return false;
+    double best = reach * reach;
+    bool found = false;
+    for (const auto& n : m_store.flow.nodes) {
+        const auto* d = m_lib->find(n.def);
+        double x, y, w;
+        if (!d || !tile_box(n.id, x, y, w)) continue;
+        const auto test = [&](double cx, double cy, bool out) {
+            const double dd = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+            if (dd <= best) { best = dd; node = n.id; is_out = out; found = true; }
+        };
+        if (d->in) test(x, y + kPortY, false);
+        if (d->out) test(x + w, y + kPortY, true);
+    }
+    return found;
+}
+
+void FlowPage::draw_wires(const Cairo::RefPtr<Cairo::Context>& cr, int, int) {
+    if (!m_lib) return;
+    const auto colour = [&](model::WireKind k, double a) {
+        if (k == model::WireKind::Files) cr->set_source_rgba(0.45, 0.68, 1.0, a);
+        else cr->set_source_rgba(0.55, 0.88, 0.62, a);
+    };
+    const auto curve = [&](double x1, double y1, double x2, double y2) {
+        const double mx = std::max(40.0, std::abs(x2 - x1) / 2);
+        cr->move_to(x1, y1);
+        cr->curve_to(x1 + mx, y1, x2 - mx, y2, x2, y2);
+    };
+    cr->set_line_width(3);
+    for (const auto& wi : m_store.flow.wires) {
+        if (m_wiring.on && wi.from == m_wiring.from && wi.to == m_wiring.lifted_to) continue;   // in the hand
+        double ax, ay, aw, bx, by, bw;
+        if (!tile_box(wi.from, ax, ay, aw) || !tile_box(wi.to, bx, by, bw)) continue;
+        colour(wi.kind, 0.85);
+        curve(ax + aw, ay + kPortY, bx, by + kPortY);
+        cr->stroke();
+    }
+    // The dots. While a wire is drawn, the ones it could go into grow.
+    for (const auto& n : m_store.flow.nodes) {
+        const auto* d = m_lib->find(n.def);
+        double x, y, w;
+        if (!d || !tile_box(n.id, x, y, w)) continue;
+        const auto dot = [&](double cx, double cy, model::WireKind k, bool hot) {
+            colour(k, 1.0);
+            cr->arc(cx, cy, hot ? 9 : 6, 0, 2 * M_PI);
+            cr->fill_preserve();
+            cr->set_source_rgba(1, 1, 1, hot ? 1.0 : 0.8);
+            cr->set_line_width(2);
+            cr->stroke();
+        };
+        bool hot = false;
+        if (m_wiring.on && d->in) {
+            model::Flow probe = m_store.flow;
+            if (!m_wiring.lifted_to.empty()) probe = model::disconnect(probe, m_wiring.from, m_wiring.lifted_to);
+            hot = model::can_connect(probe, *m_lib, m_wiring.from, n.id);
+        }
+        if (d->in) dot(x, y + kPortY, *d->in, hot);
+        if (d->out) dot(x + w, y + kPortY, *d->out, false);
+    }
+    if (m_wiring.on) {
+        double ax, ay, aw;
+        if (tile_box(m_wiring.from, ax, ay, aw)) {
+            const auto* n = m_store.flow.find(m_wiring.from);
+            const auto* d = n ? m_lib->find(n->def) : nullptr;
+            cr->set_line_width(3);
+            colour(d && d->out ? *d->out : model::WireKind::Text, 0.95);
+            std::vector<double> dash{8, 6};
+            cr->set_dash(dash, 0);
+            curve(ax + aw, ay + kPortY, m_wiring.x, m_wiring.y);
+            cr->stroke();
+            cr->unset_dash();
+        }
+    }
 }
 
 void FlowPage::repaint_cards_state() {
@@ -500,22 +787,35 @@ void FlowPage::repaint_cards_state() {
     for (auto& c : m_cards) {
         const model::Node* n = m_store.flow.find(c.id);
         const model::NodeDef* d = (n && m_lib) ? m_lib->find(n->def) : nullptr;
+        const bool open = n && n->open;
         if (c.id == m_selected) c.frame->add_css_class("selected-box");
         else c.frame->remove_css_class("selected-box");
-        if (n && d) {
-            c.line->set_markup("<small><tt><span alpha=\"75%\">" + esc(model::box_line(*n, *d)) + "</span></tt></small>");
-            c.frame->set_tooltip_text(model::box_line(*n, *d));
-        }
-        c.line->set_visible(teach && d);
-        c.idea->set_visible(teach && !c.idea->get_label().empty());
+        const std::string line = (n && d) ? model::box_line(*n, *d) : std::string();
+        c.summary->set_markup("<small><tt><span alpha=\"80%\">" + esc(line) + "</span></tt></small>");
+        c.summary->set_visible(!open);
+        c.frame->set_tooltip_text(open ? std::string() : line);   // open, the line is inside already
+        c.line->set_markup("<small><tt><span alpha=\"75%\">" + esc(line) + "</span></tt></small>");
+        c.line->set_visible(open && teach && d);
+        c.idea->set_visible(open && teach && !c.idea->get_label().empty());
         const auto it = m_preview_out.find(c.id);
-        if (it != m_preview_out.end()) {
+        if (it == m_preview_out.end()) {
+            c.out->set_visible(false);
+        } else if (open) {
             c.out->set_markup(it->second);
             c.out->set_visible(true);
         } else {
-            c.out->set_visible(false);
+            // Folded: only the count ("8 lines"), or the first words of a note.
+            static const std::regex count(R"((\d+) lines?)");
+            std::smatch mm;
+            const std::string& mk = it->second;
+            if (std::regex_search(mk, mm, count)) c.out->set_markup("<small><span alpha=\"70%\">\u2192 " + mm.str(0) + "</span></small>");
+            else c.out->set_markup("<small><span alpha=\"70%\">\u2192 " + esc(Glib::Markup::escape_text("").raw()) +
+                                   (mk.find("running") != std::string::npos ? "running…" : mk.find("waiting") != std::string::npos ? "waiting" :
+                                    mk.find("no output") != std::string::npos ? "no output" : "see inside") + "</span></small>");
+            c.out->set_visible(true);
         }
     }
+    m_wires.queue_draw();
 }
 
 void FlowPage::repaint_script() {
@@ -728,6 +1028,7 @@ void FlowPage::load(const std::string& path) {
         return;
     }
     m_store.flow = std::move(*f);
+    if (model::needs_layout(m_store.flow)) m_store.flow = model::auto_layout(m_store.flow);   // an F2 stack
     m_saved = m_store.flow;
     m_path = path;
     m_selected.clear();

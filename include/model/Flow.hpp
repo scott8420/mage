@@ -74,6 +74,7 @@ struct Node {
     Values      values;    // param id -> text; missing = the def's default
     double      x = 0, y = 0;
     std::string note;
+    bool        open = false;   // s014: the tile shows its insides (fields, output)
     bool operator==(const Node&) const = default;
 };
 
@@ -150,6 +151,42 @@ std::string box_line(const Node& n, const NodeDef& d);
 // starts a new stage, a redirect sink shares the stage before it. The Data
 // flow preview runs per stage; the page paints each stage's output on its box.
 std::vector<std::size_t> preview_stages(const Flow& f, const NodeLibrary& lib);
+
+// ── F3: the canvas. Free placement; the user draws the wires. ───────────────
+// Each is pure, like the stack edits. `why` (when given) says in words why an
+// edit was refused; a refused edit returns the flow unchanged.
+
+Flow add_node(const Flow& f, const NodeLibrary& lib, const std::string& def, double x, double y,
+              std::string* new_id = nullptr);
+// A new box wired after `after`; if `after` already fed a box and the kinds
+// fit, the new one goes in between (a -> new -> b), like a mindmap branch.
+Flow insert_after(const Flow& f, const NodeLibrary& lib, const std::string& after, const std::string& def,
+                  double x, double y, std::string* new_id = nullptr);
+// A wire from -> to. Replaces from's wire out and to's wire in (a chain for
+// now). Refused: to itself, a sink's out, a source's in, kinds that differ,
+// a wire that would close a circle.
+Flow connect(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& to,
+             std::string* why = nullptr);
+bool can_connect(const Flow& f, const NodeLibrary& lib, const std::string& from, const std::string& to,
+                 std::string* why = nullptr);
+Flow disconnect(const Flow& f, const std::string& from, const std::string& to);
+// Remove a box and its wires; when it sat between two boxes whose kinds fit,
+// they are wired together (the chain heals).
+Flow remove_node(const Flow& f, const NodeLibrary& lib, const std::string& id);
+Flow move_node(const Flow& f, const std::string& id, double x, double y);
+Flow set_open(const Flow& f, const std::string& id, bool open);
+// Boxes to the right of `id`, on about its row, move `dx` further right --
+// unless there is already that much room (opening a tile makes it wider).
+Flow make_room(const Flow& f, const std::string& id, double dx);
+
+// The defs a wire of `kind` can go into (kind = nullopt: the sources).
+std::vector<const NodeDef*> fits_after(const NodeLibrary& lib, std::optional<WireKind> kind);
+
+// Left to right in chain order (loose boxes on a row below), for flows made
+// as a stack (F2 files, make_chain) where every box sits at x = 0.
+inline constexpr double kTileStep = 260, kTileRow = 60;
+bool needs_layout(const Flow& f);
+Flow auto_layout(const Flow& f);
 
 // The undo store (core::Journal's contract): one record, "flow", whose value is
 // the whole flow. Every edit is put(new flow) inside Journal::run, so undo puts

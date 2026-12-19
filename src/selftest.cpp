@@ -1864,6 +1864,56 @@ int main() {
                       store.flow.find("n1")->values.at("file") == "ab" && m::check_flow(store.flow, *lib).empty());
                 check("flow page: a no-op edit is not a step", !put("Same", store.flow) && j.size() == 3);
             }
+            // s014 (F3): the canvas edits.
+            {
+                std::string a, b, c, why;
+                m::Flow f;
+                f = m::add_node(f, *lib, "read-file", 40, 40, &a);
+                f = m::add_node(f, *lib, "count-lines", 600, 40, &c);
+                check("canvas: added boxes sit where they were dropped, unwired",
+                      f.find(c)->x == 600 && f.wires.empty() && f.find(a)->values.count("file"));
+                f = m::connect(f, *lib, a, c);
+                check("canvas: connect wires a chain", m::chain_order(f) == std::vector<std::string>{a, c});
+                f = m::insert_after(f, *lib, a, "sort-lines", 300, 40, &b);
+                check("canvas: insert after a wired box goes in between",
+                      m::chain_order(f) == std::vector<std::string>{a, b, c} && f.wires.size() == 2);
+                check("canvas: a source takes no wire in",
+                      m::connect(f, *lib, c, a, &why) == f && why.find("source") != std::string::npos, why);
+                check("canvas: no circles", !m::can_connect(f, *lib, c, b, &why) && why.find("circle") != std::string::npos, why);
+                check("canvas: not to itself", !m::can_connect(f, *lib, b, b, &why));
+                std::string s;
+                auto g = m::add_node(f, *lib, "save-file", 900, 40, &s);
+                check("canvas: a sink gives nothing out", !m::can_connect(g, *lib, s, b, &why) && why.find("end of a chain") != std::string::npos, why);
+                g = m::connect(g, *lib, c, s);
+                std::string t;
+                g = m::add_node(g, *lib, "first-lines", 300, 300, &t);
+                g = m::connect(g, *lib, a, t);
+                check("canvas: a new wire out replaces the old one", m::chain_order(g).empty() &&
+                      std::count_if(g.wires.begin(), g.wires.end(), [&](const m::Wire& w) { return w.from == a; }) == 1);
+                const auto healed = m::remove_node(f, *lib, b);
+                check("canvas: removing a middle box heals the chain", m::chain_order(healed) == std::vector<std::string>{a, c});
+                const auto cut = m::disconnect(f, a, b);
+                check("canvas: disconnect", cut.wires.size() == 1 && m::chain_order(cut).empty());
+                const auto moved = m::move_node(f, b, 123, -5);
+                check("canvas: move (never off the top or left)", moved.find(b)->x == 123 && moved.find(b)->y == 0);
+                const auto opened = m::set_open(f, b, true);
+                std::string pe;
+                const auto back = m::parse_flow(m::encode_flow(opened), pe);
+                {
+                    const auto room = m::make_room(f, a, 110);
+                    check("canvas: opening a tile moves its right-hand neighbours aside",
+                          room.find(b)->x == f.find(b)->x + 110 && room.find(c)->x == f.find(c)->x + 110 &&
+                          m::make_room(room, a, 110) == room);
+                }
+                check("canvas: open / closed is saved with the flow", back && back->find(b)->open && *back == opened, pe);
+                check("canvas: fits -- sources for nothing, filters and sinks for text",
+                      m::fits_after(*lib, std::nullopt).size() == 2 && m::fits_after(*lib, m::WireKind::Text).size() == 14);
+                const auto stack = m::make_chain(*lib, "x", {{"read-file", {}}, {"count-lines", {}}});
+                const auto laid = m::auto_layout(stack);
+                check("canvas: a stack (F2 file) is laid out left to right",
+                      m::needs_layout(stack) && !m::needs_layout(laid) && laid.nodes[1].x > laid.nodes[0].x &&
+                      laid.wires == stack.wires);
+            }
             fs::remove_all(base);
         }
     }
