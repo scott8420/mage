@@ -70,6 +70,8 @@ add_library(mage_core STATIC
     # data (resources/flow/nodes.json), wired into a chain, compiled to a
     # recipe. docs/flow-editor.md.
     src/model/Flow.cpp
+    # F8 (s019): a flow as a C++23 program (Build a tool). docs/flow-editor.md.
+    src/model/FlowCpp.cpp
 )
 target_include_directories(mage_core PUBLIC include)
 target_compile_definitions(mage_core PRIVATE MAGE_VERSION="${PROJECT_VERSION}")
@@ -88,6 +90,7 @@ target_compile_definitions(mage_selftest PRIVATE
     MAGE_RECIPES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/recipes/recipes.json"
     MAGE_NODES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/flow/nodes.json"
     MAGE_FLOW_EXAMPLES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/flow/examples.json"
+    MAGE_TOOL_HPP="${CMAKE_CURRENT_SOURCE_DIR}/resources/flow/mage_tool.hpp"
     MAGE_CMAKELISTS="${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt")
 
 # ── App resources (gresource) -- the RESOURCE-PIPELINE paradigm ────────────────
@@ -107,7 +110,8 @@ file(GLOB MAGE_RESOURCE_FILES
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/catalog/*.json"
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css"
      "${CMAKE_CURRENT_SOURCE_DIR}/resources/recipes/*.json"
-     "${CMAKE_CURRENT_SOURCE_DIR}/resources/flow/*.json")
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/flow/*.json"
+     "${CMAKE_CURRENT_SOURCE_DIR}/resources/flow/*.hpp")
 add_custom_command(
     OUTPUT  "${MAGE_RESOURCES_C}"
     COMMAND "${GLIB_COMPILE_RESOURCES}"

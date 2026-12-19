@@ -32,6 +32,7 @@
 #include "model/Trigger.hpp"
 #include "model/Track.hpp"
 #include "model/Flow.hpp"
+#include "model/FlowCpp.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -616,6 +617,17 @@ int main() {
         check("inventory: the fixture catalog parses", fix.has_value(), err);
         if (fix) {
             const m::Distro ubuntu{"ubuntu", {"debian"}, "Ubuntu 24.04"};
+            check("distro: the install command fits the family (dnf, apt, pacman; none when unknown)",
+                  m::Distro{"fedora", {}, ""}.install_command({"gcc-c++", "cmake"}) == "sudo dnf install gcc-c++ cmake" &&
+                      ubuntu.install_command({"g++"}) == "sudo apt install g++" &&
+                      m::Distro{"manjaro", {"arch"}, ""}.install_command({"cmake"}) == "sudo pacman -S cmake" &&
+                      m::Distro{"rocky", {"rhel", "centos", "fedora"}, ""}.install_command({"x"}) == "sudo dnf install x" &&
+                      m::Distro{"plan9", {}, ""}.install_command({"x"}).empty() && ubuntu.install_command({}).empty());
+            check("distro: a toolbox, a Flatpak and a container are told apart",
+                  m::install_place([](const char* p) { return std::string(p) == "/run/.toolboxenv" || std::string(p) == "/run/.containerenv"; }) == "toolbox" &&
+                      m::install_place([](const char* p) { return std::string(p) == "/.flatpak-info"; }) == "flatpak" &&
+                      m::install_place([](const char* p) { return std::string(p) == "/.dockerenv"; }) == "container" &&
+                      m::install_place([](const char*) { return false; }).empty());
             const m::Distro fedora{"fedora", {}, ""};
             const std::map<std::string, std::string> exes{
                 {"grep", "/usr/bin/grep"}, {"batcat", "/usr/bin/batcat"}, {"zzz", "/usr/local/bin/zzz"},
@@ -2280,6 +2292,146 @@ int main() {
                       rs && ps && rs->find("printf '\\036file %s\\n' \"$file\" >&2") != std::string::npos &&
                           rs->find("printf '\\036box %s\\n' n3 >&2") != std::string::npos && ps->find("\\036") == std::string::npos,
                       rs ? *rs : e);
+
+                // -- F8 (s019): a flow built into a C++ program ----------------------
+                {
+                    const auto cpp = m::flow_to_cpp(f, *lib, e);
+                    check("tool: a flow becomes main.cpp with each box's bash line over its function",
+                          cpp && cpp->main_cpp.find("//   bash:\n//     grep -- a") != std::string::npos &&
+                              cpp->main_cpp.find("mt::keep_lines(in, opt.pattern, opt.ignore_case, false)") != std::string::npos &&
+                              cpp->cmake.find("CMAKE_CXX_STANDARD 23") != std::string::npos && cpp->name == "branches" &&
+                              std::find(cpp->options.begin(), cpp->options.end(), "--pattern TEXT") != cpp->options.end(),
+                          cpp ? cpp->main_cpp : e);
+                    std::string bad;
+                    check("tool: a flow that is not finished makes no program",
+                          !m::flow_to_cpp(m::make_chain(*lib, "x", {{"keep-lines", {}}}), *lib, bad) && !bad.empty());
+                    const auto run_out = [](const std::string& cmd) {
+                        std::string out;
+                        if (FILE* pp = popen((cmd + " 2>&1").c_str(), "r")) {
+                            char buf[512];
+                            while (fgets(buf, sizeof buf, pp)) out += buf;
+                            pclose(pp);
+                        }
+                        return out;
+                    };
+#if defined(MAGE_TOOL_HPP)
+                    const bool have_gxx = run_out("command -v g++").find("g++") != std::string::npos;
+                    const bool have_cmake = run_out("command -v cmake").find("cmake") != std::string::npos;
+                    if (!have_gxx) {
+                        std::cout << "  SKIP  tool: no g++ here, the built tools are not tried\n";
+                    } else {
+                        const auto d = base / "tool";
+                        fs::create_directories(d / "logs" / "old");
+                        std::ofstream(d / "words.txt") << "pear\napple\nbanana\napple\ncherry\nfig\ngrape\navocado\n";
+                        std::ofstream(d / "data.csv") << "name,qty,city\nann,3,oslo\nbob,12,rome\ncy,7,oslo\nnodelim\n";
+                        std::ofstream(d / "logs" / "a.log") << "ok\nWARN one\nwarn two\n";
+                        std::ofstream(d / "logs" / "b.log") << "all good\n";
+                        std::ofstream(d / "logs" / "old" / "c.LOG") << "WARN old\n";
+                        std::ofstream(d / "logs" / "notes.txt") << "WARN not a log\n";
+                        std::string slurped;
+                        {
+                            std::ifstream h(MAGE_TOOL_HPP);
+                            std::stringstream hs;
+                            hs << h.rdbuf();
+                            slurped = hs.str();
+                        }
+                        // Build the flow's program (cmake for the first, g++ for speed after), run it and
+                        // its script in the same folder, and compare what they print.
+                        int n = 0;
+                        const auto same = [&](const std::string& what, const m::Flow& fl, const std::string& args,
+                                              const std::string& script_flow_args_note, bool use_cmake) {
+                            std::string err;
+                            const auto t = m::flow_to_cpp(fl, *lib, err);
+                            const auto sh = m::flow_script(fl, *lib, err);
+                            if (!t || !sh) { check("tool: " + what, false, err); return std::string(); }
+                            const auto pd = base / ("proj" + std::to_string(++n));
+                            fs::create_directories(pd);
+                            std::ofstream(pd / "main.cpp") << t->main_cpp;
+                            std::ofstream(pd / "mage_tool.hpp") << slurped;
+                            std::ofstream(pd / "CMakeLists.txt") << t->cmake;
+                            std::ofstream(d / ("flow" + std::to_string(n) + ".sh")) << *sh;
+                            std::string bin = (pd / t->name).string(), log;
+                            if (use_cmake && have_cmake) {
+                                log = run_out("cmake -S '" + pd.string() + "' -B '" + (pd / "build").string() +
+                                              "' >/dev/null && cmake --build '" + (pd / "build").string() + "'");
+                                bin = (pd / "build" / t->name).string();
+                            } else {
+                                log = run_out("g++ -std=c++23 -O0 -Wall -Wextra -Werror -o '" + bin + "' '" +
+                                              (pd / "main.cpp").string() + "' -pthread");
+                            }
+                            if (!fs::exists(bin)) { check("tool: " + what + " -- it builds", false, log + "\n" + t->main_cpp); return std::string(); }
+                            const std::string a = run_out("cd '" + d.string() + "' && bash flow" + std::to_string(n) + ".sh");
+                            const std::string b = run_out("cd '" + d.string() + "' && '" + bin + "' " + args);
+                            check("tool: " + what, a == b && !a.empty(), "bash:\n" + a + "tool:\n" + b + script_flow_args_note);
+                            return bin;
+                        };
+                        // Text: grep, sort -r -u, head, tr, a branch saved to a file, uniq -c.
+                        auto t1 = m::make_chain(*lib, "Fruit words", {{"read-file", {{"file", "words.txt"}}},
+                                                                     {"keep-lines", {{"pattern", "a"}}},
+                                                                     {"sort-lines", {{"reverse", "true"}, {"unique", "true"}}},
+                                                                     {"first-lines", {{"count", "3"}}},
+                                                                     {"swap-characters", {{"from", "a-z"}, {"to", "A-Z"}}}});
+                        std::string sv;
+                        t1 = m::add_branch(t1, *lib, t1.nodes[0].id, "save-file", 0, 0, &sv);
+                        t1 = m::set_value(t1, sv, "file", "copy.txt");
+                        const auto bin1 = same("grep, sort, head and tr in C++ print what the script prints (built with cmake)", t1, "", "", true);
+                        if (!bin1.empty()) {
+                            std::ifstream cp(d / "copy.txt");
+                            std::stringstream cs;
+                            cs << cp.rdbuf();
+                            check("tool: the branch saved its copy", cs.str() == "pear\napple\nbanana\napple\ncherry\nfig\ngrape\navocado\n", cs.str());
+                            const std::string o = run_out("cd '" + d.string() + "' && '" + bin1 + "' --pattern=e --no-reverse --count 2");
+                            check("tool: options change the fields (--pattern=e --no-reverse --count 2)", o == "APPLE\nCHERRY\n", o);
+                            const std::string h = run_out("'" + bin1 + "' --help");
+                            check("tool: --help lists the options", h.find("--pattern TEXT") != std::string::npos &&
+                                  h.find("--reverse, --no-reverse") != std::string::npos && h.find("2. Keep lines with a pattern: Pattern (now: a)") != std::string::npos, h);
+                            const std::string u = run_out("'" + bin1 + "' --nope; echo \"status $?\"");
+                            check("tool: an unknown option is refused", u.find("status 2") != std::string::npos, u);
+                        }
+                        // cut, awk, sed, uniq -c, wc, and a box run by the real program (own filter).
+                        const auto t2 = m::make_chain(*lib, "Cities", {{"read-file", {{"file", "data.csv"}}},
+                                                                      {"cut-fields", {{"separator", ","}, {"fields", "1,3"}}},
+                                                                      {"replace-text", {{"find", "oslo"}, {"with", "Oslo [NO]"}}},
+                                                                      {"own-filter", {{"command", "rev"}}},
+                                                                      {"sort-lines", {}},
+                                                                      {"squash-repeats", {{"count", "true"}}}});
+                        same("cut, sed, uniq -c in C++ and rev by bash print what the script prints", t2, "", "", false);
+                        {
+                            std::string e2;
+                            const auto media = m::make_chain(*lib, "Audio", {{"files-of-type", {{"types", "mp4"}}}, {"for-each-file", {}},
+                                                                             {"extract-audio", {}}});
+                            const auto tm = m::flow_to_cpp(media, *lib, e2, "sudo dnf install gcc-c++ cmake ffmpeg-free");
+                            check("tool: a media box runs ffmpeg by bash; the README says how to install it here",
+                                  tm && tm->programs == std::vector<std::string>{"ffmpeg"} && tm->by_program.size() == 1 &&
+                                      tm->readme.find("sudo dnf install gcc-c++ cmake ffmpeg-free") != std::string::npos &&
+                                      tm->main_cpp.find("run by the real program (ffmpeg)") != std::string::npos,
+                                  tm ? tm->readme : e2);
+                        }
+                        const auto t3 = m::make_chain(*lib, "Columns", {{"read-file", {{"file", "data.csv"}}},
+                                                                       {"pick-column", {{"column", "2"}, {"separator", ","}}},
+                                                                       {"drop-lines", {{"pattern", "^[a-z]"}}},
+                                                                       {"sort-lines", {{"numeric", "true"}}},
+                                                                       {"count-lines", {}}});
+                        same("awk -F, grep -v, sort -n and wc -l in C++ print what the script prints", t3, "", "", false);
+                        // Files: find by type, a loop, an If with both sides, grep -c, wc -l, copy.
+                        auto t4 = m::make_chain(*lib, "Logs", {{"files-of-type", {{"folder", "logs"}, {"types", "log"}}},
+                                                              {"for-each-file", {}},
+                                                              {"if-has-pattern", {{"pattern", "warn"}, {"ignore_case", "true"}}}});
+                        std::string yes, cpy, no;
+                        const std::string test = t4.nodes[2].id;
+                        t4 = m::insert_after(t4, *lib, test, "count-matches-in", 0, 0, &yes, "yes");
+                        t4 = m::set_value(t4, yes, "pattern", "warn");
+                        t4 = m::set_value(t4, yes, "ignore_case", "true");
+                        t4 = m::insert_after(t4, *lib, yes, "copy-to-folder", 0, 0, &cpy);
+                        t4 = m::set_value(t4, cpy, "folder", "flagged");
+                        t4 = m::insert_after(t4, *lib, test, "count-lines-in", 0, 0, &no, "no");
+                        const auto bin4 = same("a loop with an If: find, grep -c, wc -l and cp in C++ print what the script prints", t4, "", "", false);
+                        if (!bin4.empty())
+                            check("tool: the loop copied the files with warnings", fs::exists(d / "flagged" / "a.log") &&
+                                  fs::exists(d / "flagged" / "c.LOG") && !fs::exists(d / "flagged" / "b.log"));
+                    }
+#endif
+                }
             }
             fs::remove_all(base);
         }

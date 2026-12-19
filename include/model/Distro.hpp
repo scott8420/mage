@@ -18,7 +18,16 @@ struct Distro {
     std::vector<std::string> keys() const;
     // What to call it in the UI: pretty, else id, else "this system".
     std::string name() const;
+    // s019: the terminal command that installs `packages` here, by the
+    // package manager this family uses: "sudo dnf install gcc-c++ cmake",
+    // apt, pacman, zypper, apk. "" when Mage does not know this family.
+    std::string install_command(const std::vector<std::string>& packages) const;
 };
+
+// s019: where Mage runs, when that changes how things get installed: "toolbox"
+// (/run/.toolboxenv), "container" (/run/.containerenv, /.dockerenv), "flatpak"
+// (/.flatpak-info) or "" (the machine itself). `exists` is injected for tests.
+std::string install_place(bool (*exists)(const char* path));
 
 // Parse the text of an os-release file. Tolerates quotes ('...' and "..."),
 // comments and blank lines; unknown keys are ignored.

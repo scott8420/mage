@@ -18,6 +18,29 @@ std::string Distro::name() const {
     return "this system";
 }
 
+std::string Distro::install_command(const std::vector<std::string>& packages) const {
+    if (packages.empty()) return {};
+    std::string manager;
+    for (const auto& k : keys()) {
+        if (k == "fedora" || k == "rhel" || k == "centos") manager = "sudo dnf install";
+        else if (k == "debian" || k == "ubuntu") manager = "sudo apt install";
+        else if (k == "arch") manager = "sudo pacman -S";
+        else if (k == "opensuse" || k == "suse" || k.starts_with("opensuse")) manager = "sudo zypper install";
+        else if (k == "alpine") manager = "sudo apk add";
+        if (!manager.empty()) break;
+    }
+    if (manager.empty()) return {};
+    for (const auto& p : packages) manager += " " + p;
+    return manager;
+}
+
+std::string install_place(bool (*exists)(const char* path)) {
+    if (exists("/run/.toolboxenv")) return "toolbox";
+    if (exists("/.flatpak-info")) return "flatpak";
+    if (exists("/run/.containerenv") || exists("/.dockerenv")) return "container";
+    return {};
+}
+
 namespace {
 std::string trim(std::string s) {
     const auto b = s.find_first_not_of(" \t\r");

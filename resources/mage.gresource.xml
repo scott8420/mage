@@ -28,5 +28,7 @@
     <!-- s012: the flow editor's boxes (model/Flow.hpp). F2 reads them. -->
     <file alias="nodes.json">flow/nodes.json</file>
     <file alias="flow-examples.json">flow/examples.json</file>
+    <!-- s019 (F8): the helpers a tool built from a flow stands on. -->
+    <file alias="mage_tool.hpp">flow/mage_tool.hpp</file>
   </gresource>
 </gresources>

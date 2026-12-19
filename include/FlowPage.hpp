@@ -129,6 +129,17 @@ private:
     void run_err_lines(const std::string& chunk);          // stderr: progress marks or red text
     void run_buttons();
     std::vector<std::string> writing_boxes() const;        // "4. Copy to a folder", ...
+    // F8 (s019): the programs this flow's boxes call that are not installed
+    // here (tool -> package, "" when no package offers it). Shown as Needs.
+    std::vector<std::pair<std::string, std::string>> missing_tools() const;
+    void repaint_needs();
+    // The command that installs these tools' packages here ("" if unknown),
+    // and, in `where`, a note when Mage runs in a toolbox or container.
+    std::string install_line(const std::vector<std::string>& tools, std::string* where = nullptr) const;
+    bool ready_to_run();          // false (and says why) when a program is missing
+    void build_tool();            // Build a tool...: ask where, write the project, cmake it
+    void build_in(const std::string& parent);
+    void show_cpp(bool cpp);      // the script area shows the bash or the C++
     // The files the part before For each lists, run in `cwd` (nullopt: it could not run).
     std::optional<std::vector<std::string>> list_files(const std::string& cwd, std::string& errs) const;
 
@@ -218,6 +229,15 @@ private:
     widgets::TextView       m_run_out;
     widgets::ScrolledWindow m_run_scroll;
     std::unique_ptr<BashRunner> m_runner;
+    // ── F8: build a tool ──
+    widgets::Button         m_build{"shell.flow.build", "Build a tool\u2026"};
+    widgets::Box            m_needs{"shell.flow.needs", Gtk::Orientation::HORIZONTAL, 8};
+    widgets::ToggleButton   m_show_bash{"shell.flow.show_bash"}, m_show_cpp{"shell.flow.show_cpp"};
+    widgets::TextView       m_cpp{"shell.flow.cpp"};
+    widgets::Label          m_cpp_note{"shell.flow.cpp_note"};
+    bool                    m_building = false;   // the run in flight is a build
+    std::string             m_build_dir;          // the tool's folder (while building)
+    std::string             m_build_name;
     bool        m_paused = false;
     std::string m_err_buf;        // stderr not yet ended by a newline
     std::string m_run_where;      // "the sandbox" / the folder, for the status line

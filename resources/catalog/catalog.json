@@ -30,6 +30,11 @@
       "id": "media",
       "label": "Media",
       "blurb": "Convert and inspect audio, video, images and PDFs."
+    },
+    {
+      "id": "build",
+      "label": "Build",
+      "blurb": "Turn source code into programs: what Build a tool needs."
     }
   ],
   "tools": [
@@ -1187,6 +1192,45 @@
         {
           "flag": "-f 2 -l 3",
           "what": "only pages 2 to 3"
+        }
+      ]
+    },
+    {
+      "name": "g++",
+      "category": "build",
+      "summary": "Compile C++ into a program.",
+      "package": "g++",
+      "packages": {
+        "fedora": "gcc-c++"
+      },
+      "flags": [
+        {
+          "flag": "-std=c++23",
+          "what": "the C++ of 2023"
+        },
+        {
+          "flag": "-O2",
+          "what": "make it fast"
+        },
+        {
+          "flag": "-o NAME",
+          "what": "the program to write"
+        }
+      ]
+    },
+    {
+      "name": "cmake",
+      "category": "build",
+      "summary": "Set up and run a C++ project's build.",
+      "package": "cmake",
+      "flags": [
+        {
+          "flag": "-S . -B build",
+          "what": "set up: source here, build in build/"
+        },
+        {
+          "flag": "--build build",
+          "what": "compile it"
         }
       ]
     }

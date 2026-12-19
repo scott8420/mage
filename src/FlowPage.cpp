@@ -27,8 +27,11 @@
 #include <glibmm/markup.h>
 #include <glibmm/spawn.h>
 #include "model/Run.hpp"
+#include "model/FlowCpp.hpp"
+#include <giomm/resource.h>
 
 #include <cmath>
+#include <unistd.h>
 #include <filesystem>
 #include <regex>
 #include <fstream>
@@ -278,6 +281,9 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_problems.set_wrap(true);
     m_problems.set_visible(false);
     m_main.append(m_problems);
+    // F8: the programs the boxes call that are not here, each with Install.
+    m_needs.set_visible(false);
+    m_main.append(m_needs);
 
     m_teach_bar.on_mode = [this](bool teach) {
         if (on_teach) on_teach("flow", teach);
@@ -288,7 +294,27 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_teach_bar.on_concept = [this](const std::string& id) { if (on_concept) on_concept(id); };
     lower->append(m_teach_bar);
 
-    lower->append(*text_label("<b>The script Mage writes</b>"));
+    // F8: the same flow as bash or as the C++ program Build a tool writes.
+    auto heading = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
+    auto what = text_label("<b>What Mage writes</b>");
+    what->set_hexpand(true);
+    heading->append(*what);
+    auto pair = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 0);
+    pair->add_css_class("linked");
+    m_show_bash.set_label("Bash");
+    m_show_cpp.set_label("C++");
+    m_show_cpp.set_group(m_show_bash);
+    m_show_bash.set_active(true);
+    m_show_bash.set_tooltip_text("The flow as the bash script it runs");
+    m_show_cpp.set_tooltip_text("The flow as the C++ program Build a tool makes: each box a function, its bash line above it");
+    m_show_cpp.signal_toggled().connect([this] { show_cpp(m_show_cpp.get_active()); });
+    pair->append(m_show_bash);
+    pair->append(m_show_cpp);
+    // What leaves the flow: the bash to the Script page, the C++ built into a program.
+    heading->append(m_open_script);
+    heading->append(m_build);
+    heading->append(*pair);
+    lower->append(*heading);
     m_bash.set_editable(false);
     m_bash.set_monospace(true);
     m_bash.set_cursor_visible(false);
@@ -302,6 +328,22 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_colour->teaching = [this] { return explaining(); };
     m_colour->known = [this](const std::string& id) { return m_mastery && m_mastery->known(id); };
     lower->append(m_bash);
+    m_cpp.set_editable(false);
+    m_cpp.set_monospace(true);
+    m_cpp.set_cursor_visible(false);
+    m_cpp.set_wrap_mode(Gtk::WrapMode::WORD_CHAR);
+    m_cpp.set_top_margin(8);
+    m_cpp.set_bottom_margin(8);
+    m_cpp.set_left_margin(10);
+    m_cpp.set_right_margin(10);
+    m_cpp.add_css_class("detail");
+    m_cpp.set_visible(false);
+    lower->append(m_cpp);
+    m_cpp_note.set_xalign(0.0f);
+    m_cpp_note.set_wrap(true);
+    m_cpp_note.add_css_class("dim");
+    m_cpp_note.set_visible(false);
+    lower->append(m_cpp_note);
 
     auto actions = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     m_preview.add_css_class("act");
@@ -320,7 +362,6 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_script_toggle.signal_toggled().connect([this] { m_script_reveal.set_reveal_child(m_script_toggle.get_active()); });
     actions->append(m_script_toggle);
     actions->append(m_preview);
-    actions->append(m_open_script);
     // F7: run the whole flow here, branches and loops included.
     m_runner = std::make_unique<BashRunner>();
     m_run_sandbox.add_css_class("act");
@@ -353,6 +394,10 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     actions->append(m_run_folder);
     actions->append(m_pause);
     actions->append(m_stop);
+    m_build.add_css_class("act");
+    m_build.set_tooltip_text("Write the flow as a C++ program (a CMake project) in a folder you pick, and build it: "
+                             "a command-line tool with --help and an option for each field");
+    m_build.signal_clicked().connect([this] { build_tool(); });
     m_main.append(*actions);
     m_preview_note.set_xalign(0.0f);
     m_preview_note.set_wrap(true);
@@ -427,6 +472,7 @@ void FlowPage::set_library(const model::NodeLibrary* lib) {
 }
 
 void FlowPage::refresh_needs() {
+    repaint_needs();
     rebuild_palette();
 }
 
@@ -1021,6 +1067,8 @@ void FlowPage::repaint_script() {
     }
     m_bash.set_visible(!shown.empty());
     m_open_script.set_sensitive(!m_script.empty());
+    repaint_needs();
+    if (m_show_cpp.get_active()) show_cpp(true);
     m_preview.set_sensitive(!m_script.empty() && !m_sandbox.empty());
     run_buttons();
 }
@@ -1374,6 +1422,8 @@ void FlowPage::run_buttons() {
     // Pause and Stop take the Run buttons' place while a run goes (the row stays as wide).
     m_run_sandbox.set_visible(!busy);
     m_run_folder.set_visible(!busy);
+    m_build.set_visible(!busy);
+    m_build.set_sensitive(!m_script.empty());
     m_run_sandbox.set_sensitive(!m_script.empty() && !m_sandbox.empty());
     m_run_folder.set_sensitive(!m_script.empty());
     m_pause.set_visible(busy);
@@ -1512,6 +1562,8 @@ void FlowPage::run_err_lines(const std::string& chunk) {
 
 void FlowPage::run_flow(const std::string& dir, bool sandbox) {
     if (!m_lib || m_script.empty() || dir.empty() || m_runner->busy()) return;
+    if (!ready_to_run()) return;
+    m_building = false;
     std::string err;
     const auto script = model::flow_run_script(m_store.flow, *m_lib, err);
     if (!script) {
@@ -1563,6 +1615,26 @@ void FlowPage::run_flow(const std::string& dir, bool sandbox) {
 }
 
 void FlowPage::run_end(const RunEnd& end) {
+    if (m_building) {
+        m_building = false;
+        m_running_box.clear();
+        char secs[32];
+        std::snprintf(secs, sizeof secs, "%.1f s", static_cast<double>(end.ms) / 1000.0);
+        const std::string bin = m_build_dir + "/build/" + m_build_name;
+        if (end.failed.empty() && !end.stopped && !end.signaled && end.exit_code == 0 && std::filesystem::exists(bin)) {
+            m_run_status.set_markup("<b>Built</b> in " + std::string(secs) + ": <tt>" + esc(bin) + "</tt>\nTry it in a terminal: <tt>" +
+                                    esc(bin) + " --help</tt>. The source is in <tt>" + esc(m_build_dir) +
+                                    "</tt> (main.cpp, mage_tool.hpp, CMakeLists.txt, README.md).");
+        } else if (end.stopped) {
+            m_run_status.set_markup("The build was stopped.");
+        } else {
+            m_run_status.set_markup("<span foreground=\"" + std::string(kRed) + "\">The build did not work</span> (the red lines say why). "
+                                    "The project is in <tt>" + esc(m_build_dir) + "</tt>.");
+        }
+        run_buttons();
+        repaint_cards_state();
+        return;
+    }
     if (!m_err_buf.empty()) { run_text(m_err_buf + "\n", true); m_err_buf.clear(); }
     m_running_box.clear();
     m_paused = false;
@@ -1589,6 +1661,214 @@ void FlowPage::run_end(const RunEnd& end) {
     m_run_status.set_markup(how);
     run_buttons();
     repaint_cards_state();
+}
+
+}  // namespace mage
+
+// ── F8: build a tool ────────────────────────────────────────────────────────
+
+namespace mage {
+
+std::vector<std::pair<std::string, std::string>> FlowPage::missing_tools() const {
+    std::vector<std::pair<std::string, std::string>> out;
+    if (!m_lib || !m_inv) return out;
+    std::set<std::string> seen;
+    for (const auto& n : m_store.flow.nodes) {
+        const auto* d = m_lib->find(n.def);
+        if (!d || d->tool.empty() || !seen.insert(d->tool).second) continue;
+        const model::Entry* e = m_inv->find(d->tool);
+        if (e && e->state != model::State::Ready) out.push_back({d->tool, e->package.value_or("")});
+    }
+    return out;
+}
+
+std::string FlowPage::install_line(const std::vector<std::string>& tools, std::string* where) const {
+    if (!m_inv) return {};
+    std::vector<std::string> pkgs;
+    for (const auto& t : tools) {
+        const model::Entry* e = m_inv->find(t);
+        if (!e || !e->tool) continue;
+        if (const auto p = model::package_for(*e->tool, m_inv->distro); p && std::find(pkgs.begin(), pkgs.end(), *p) == pkgs.end())
+            pkgs.push_back(*p);
+    }
+    if (where) {
+        const std::string place = model::install_place([](const char* p) { return ::access(p, F_OK) == 0; });
+        *where = place == "toolbox"   ? "Mage is running inside a toolbox: run the command in the toolbox (the Install button may not reach it)."
+                 : place == "flatpak" ? "Mage is running as a Flatpak: install on the host, in a terminal outside the Flatpak."
+                 : place == "container" ? "Mage is running inside a container: run the command in the container."
+                                        : std::string();
+    }
+    return m_inv->distro.install_command(pkgs);
+}
+
+void FlowPage::repaint_needs() {
+    while (auto* c = m_needs.get_first_child()) m_needs.remove(*c);
+    const auto miss = missing_tools();
+    m_needs.set_visible(!miss.empty());
+    if (miss.empty()) return;
+    m_needs.append(*text_label("<b>Needs</b> <span alpha=\"70%\">(not installed here)</span>"));
+    for (const auto& [tool, pkg] : miss) {
+        if (pkg.empty()) {
+            m_needs.append(*text_label("<tt>" + esc(tool) + "</tt> <span alpha=\"60%\">(no package offers it here)</span>"));
+            continue;
+        }
+        auto b = Gtk::make_managed<Gtk::Button>("Install " + tool);
+        b->add_css_class("ghost");
+        b->set_tooltip_text("Install " + pkg + ", which gives " + tool);
+        b->signal_clicked().connect([this, tool, pkg] { if (on_install) on_install(tool, pkg); });
+        m_needs.append(*b);
+    }
+    std::vector<std::string> tools;
+    for (const auto& [tool, pkg] : miss) tools.push_back(tool);
+    std::string where;
+    const std::string cmd = install_line(tools, &where);
+    if (!cmd.empty() || !where.empty()) {
+        auto l = text_label("<small>" + (cmd.empty() ? std::string() : "Or in a terminal: <tt>" + esc(cmd) + "</tt>") +
+                            (where.empty() ? std::string() : (cmd.empty() ? "" : " ") + esc(where)) + "</small>", "dim");
+        l->set_selectable(true);
+        l->set_hexpand(true);
+        m_needs.append(*l);
+    }
+}
+
+bool FlowPage::ready_to_run() {
+    const auto miss = missing_tools();
+    if (miss.empty()) return true;
+    std::string names;
+    for (const auto& [tool, pkg] : miss) names += (names.empty() ? "" : ", ") + std::string("<tt>") + esc(tool) + "</tt>";
+    m_run_status.set_markup("<span foreground=\"" + std::string(kRed) + "\">Not yet: this flow uses " + names +
+                            ", which " + (miss.size() == 1 ? "is" : "are") + " not installed here.</span> Install from <b>Needs</b> above, then run it.");
+    m_run_status.set_visible(true);
+    return false;
+}
+
+void FlowPage::show_cpp(bool cpp) {
+    m_bash.set_visible(!cpp && !m_bash.get_buffer()->get_text(true).empty());
+    m_cpp.set_visible(cpp);
+    m_cpp_note.set_visible(cpp);
+    if (!cpp || !m_lib) return;
+    std::string err;
+    const auto t = model::flow_to_cpp(m_store.flow, *m_lib, err);
+    const std::string text = t ? t->main_cpp : std::string();
+    if (m_cpp.get_buffer()->get_text(true).raw() != text) m_cpp.get_buffer()->set_text(text);
+    m_cpp.set_visible(t.has_value());
+    if (!t) {
+        m_cpp_note.set_markup("The C++ comes once the flow makes a script: " + esc(err));
+        return;
+    }
+    std::string note = "<b>" + esc(t->name) + "</b>, a C++23 program. ";
+    note += t->by_program.empty() ? std::string("Every box is plain C++ (the standard library: &lt;regex&gt;, &lt;filesystem&gt;).")
+                                  : std::to_string(t->in_cpp.size()) + " boxes are plain C++; " +
+                                        std::to_string(t->by_program.size()) + " run the real program with bash (" +
+                                        esc([&] { std::string s; for (const auto& b : t->by_program) s += (s.empty() ? "" : ", ") + b; return s; }()) + ").";
+    if (!t->options.empty()) {
+        note += " Options:";
+        for (const auto& o : t->options) note += " <tt>" + esc(o) + "</tt>";
+    }
+    m_cpp_note.set_markup("<small>" + note + "</small>");
+}
+
+void FlowPage::build_tool() {
+    auto* win = dynamic_cast<Gtk::Window*>(get_root());
+    if (!win || !m_lib || m_runner->busy()) return;
+    // The build needs g++ and cmake, like any box needs its program.
+    std::vector<std::pair<std::string, std::string>> miss;
+    for (const char* t : {"g++", "cmake"}) {
+        const model::Entry* e = m_inv ? m_inv->find(t) : nullptr;
+        if (e && e->state != model::State::Ready) miss.push_back({t, e->package.value_or("")});
+    }
+    if (!miss.empty()) {
+        std::string names;
+        for (const auto& [t, p] : miss) names += (names.empty() ? "" : " and ") + t;
+        auto ask = Gtk::AlertDialog::create("Building a tool needs " + names);
+        std::vector<std::string> tools;
+        for (const auto& [t, p] : miss) tools.push_back(t);
+        std::string where;
+        const std::string cmd = install_line(tools, &where);
+        ask->set_detail("Mage writes the flow as C++ and builds it with g++ (the compiler) and cmake (which runs it). "
+                        "Install them, then build again." +
+                        (cmd.empty() ? std::string() : "\n\nOr in a terminal on " + m_inv->distro.name() + ":\n    " + cmd) +
+                        (where.empty() ? std::string() : "\n\n" + where));
+        std::vector<Glib::ustring> buttons{"Cancel"};
+        for (const auto& [t, p] : miss) if (!p.empty()) buttons.push_back("Install " + t);
+        ask->set_buttons(buttons);
+        ask->set_cancel_button(0);
+        ask->set_default_button(static_cast<int>(buttons.size()) - 1);
+        ask->set_modal(true);
+        ask->choose(*win, [this, ask, miss](const Glib::RefPtr<Gio::AsyncResult>& r) {
+            int a = 0;
+            try { a = ask->choose_finish(r); } catch (const Glib::Error&) { return; }
+            int k = 0;
+            for (const auto& [t, p] : miss)
+                if (!p.empty() && ++k == a && on_install) on_install(t, p);
+        });
+        return;
+    }
+    std::string err;
+    if (!model::flow_to_cpp(m_store.flow, *m_lib, err)) {
+        m_run_status.set_markup("<span foreground=\"" + std::string(kRed) + "\">" + esc(err) + "</span>");
+        m_run_status.set_visible(true);
+        return;
+    }
+    auto pick = Gtk::FileDialog::create();
+    pick->set_title("Where should the tool's folder go?");
+    pick->select_folder(*win, [this, pick](const Glib::RefPtr<Gio::AsyncResult>& r) {
+        Glib::RefPtr<Gio::File> f;
+        try { f = pick->select_folder_finish(r); } catch (const Glib::Error&) { return; }
+        if (f) build_in(f->get_path());
+    });
+}
+
+void FlowPage::build_in(const std::string& parent) {
+    std::string err;
+    std::vector<std::string> tools{"g++", "cmake"};
+    if (const auto first = model::flow_to_cpp(m_store.flow, *m_lib, err))
+        tools.insert(tools.end(), first->programs.begin(), first->programs.end());
+    const auto t = model::flow_to_cpp(m_store.flow, *m_lib, err, install_line(tools));
+    if (!t || m_runner->busy()) return;
+    const auto red = [&](const std::string& why) {
+        m_run_status.set_markup("<span foreground=\"" + std::string(kRed) + "\">" + esc(why) + "</span>");
+        m_run_status.set_visible(true);
+    };
+    std::string runtime;
+    try {
+        const auto bytes = Gio::Resource::lookup_data_global("/io/github/scott8420/Mage/mage_tool.hpp");
+        gsize size = 0;
+        const auto* data = static_cast<const char*>(bytes->get_data(size));
+        runtime.assign(data, size);
+    } catch (const Glib::Error& e) {
+        red(std::string("mage_tool.hpp is missing from Mage itself: ") + e.what());
+        return;
+    }
+    const std::filesystem::path dir = std::filesystem::path(parent) / t->name;
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    if (ec) { red("Could not make " + dir.string() + ": " + ec.message()); return; }
+    for (const auto& [name, text] : std::vector<std::pair<std::string, std::string>>{
+             {"main.cpp", t->main_cpp}, {"mage_tool.hpp", runtime}, {"CMakeLists.txt", t->cmake}, {"README.md", t->readme}}) {
+        std::ofstream out(dir / name, std::ios::trunc);
+        out << text;
+        if (!out) { red("Could not write " + (dir / name).string()); return; }
+    }
+    m_building = true;
+    m_build_dir = dir.string();
+    m_build_name = t->name;
+    m_run_where = m_build_dir;
+    m_err_buf.clear();
+    m_each.clear();
+    m_running_box.clear();
+    m_run_out.get_buffer()->set_text("");
+    m_run_scroll.set_visible(true);
+    m_script_toggle.set_active(true);
+    m_run_status.set_markup("Building <b>" + esc(t->name) + "</b> in <tt>" + esc(m_build_dir) +
+                            "</tt>: <tt>cmake -S . -B build &amp;&amp; cmake --build build</tt>\u2026");
+    m_run_status.set_visible(true);
+    if (auto lg = log::get(log::Area::Run)) lg->info("flow: build {} in {}", t->name, m_build_dir);
+    const bool ok = m_runner->start({"bash", "-c", "cmake -S . -B build && cmake --build build", "mage-build"}, m_build_dir,
+        [this](const std::string& chunk, bool is_err) { run_text(chunk, is_err); },
+        [this](const RunEnd& end) { run_end(end); });
+    if (!ok) m_building = false;
+    run_buttons();
 }
 
 }  // namespace mage
