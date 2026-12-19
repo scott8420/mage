@@ -32,6 +32,7 @@
 #include "model/Trigger.hpp"
 #include "model/Track.hpp"
 #include "model/Flow.hpp"
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <unistd.h>   // getpid (s005)
@@ -1819,6 +1820,49 @@ int main() {
                 const auto clean = run(m::make_chain(*lib, "x", {{"read-file", {{"file", "crlf.txt"}}}, {"delete-characters", {}},
                     {"drop-lines", {{"pattern", "B"}, {"ignore_case", "true"}}}}));
                 check("flow: run -- strip Windows line ends, drop a line", clean == "a1\n", clean);
+            }
+            // s013 (F2): what the page reads from the model.
+            {
+                const auto f = m::make_chain(*lib, "Two\nlines", {{"read-file", {{"file", "server.log"}}},
+                    {"keep-lines", {{"pattern", "WARN"}, {"ignore_case", "true"}}}, {"count-lines", {}},
+                    {"save-file", {{"file", "n.txt"}}}});
+                std::string e4;
+                const auto sc = m::flow_script(f, *lib, e4);
+                check("flow page: a title with a newline stays one comment line",
+                      sc && sc->find("# Two lines\ncat") != std::string::npos, sc ? *sc : e4);
+                check("flow page: box_line is the bash one box stands for",
+                      m::box_line(f.nodes[1], *lib->find("keep-lines")) == "grep -i -- WARN",
+                      m::box_line(f.nodes[1], *lib->find("keep-lines")));
+                const auto blank = m::make_chain(*lib, "x", {{"read-file", {}}, {"first-lines", {{"count", "x"}}}});
+                check("flow page: box_line shows an empty field as its NAME, a bad number as the default",
+                      m::box_line(blank.nodes[0], *lib->find("read-file")) == "cat -- FILE" &&
+                      m::box_line(blank.nodes[1], *lib->find("first-lines")) == "head -n 10",
+                      m::box_line(blank.nodes[0], *lib->find("read-file")));
+                check("flow page: preview stages -- a save box shares the stage before it",
+                      m::preview_stages(f, *lib) == std::vector<std::size_t>{0, 1, 2, 2});
+
+                // Undo over the whole flow: core::Journal + model::FlowStore.
+                m::FlowStore store;
+                core::Journal<m::FlowStore> j(store);
+                const auto put = [&](const std::string& label, const m::Flow& next, const std::string& key = {}) {
+                    return j.run(label, {"flow"}, [&] { store.put("flow", next); }, key);
+                };
+                put("Add", m::stack_append(store.flow, *lib, "read-file"));
+                put("Add", m::stack_append(store.flow, *lib, "count-lines"));
+                const auto t0 = std::chrono::steady_clock::now();
+                j.run("Change", {"flow"}, [&] { store.put("flow", m::set_value(store.flow, "n1", "file", "a")); }, "f:n1.file", t0);
+                j.run("Change", {"flow"}, [&] { store.put("flow", m::set_value(store.flow, "n1", "file", "ab")); }, "f:n1.file",
+                      t0 + std::chrono::milliseconds(300));
+                check("flow page: undo -- typing in a field is one step", j.size() == 3, std::to_string(j.size()));
+                j.undo();
+                check("flow page: undo -- the field goes back whole", store.flow.find("n1")->values.at("file").empty());
+                j.undo();
+                check("flow page: undo -- the added box goes", store.flow.nodes.size() == 1 && store.flow.wires.empty());
+                j.redo();
+                j.redo();
+                check("flow page: redo -- box and field come back", store.flow.nodes.size() == 2 &&
+                      store.flow.find("n1")->values.at("file") == "ab" && m::check_flow(store.flow, *lib).empty());
+                check("flow page: a no-op edit is not a step", !put("Same", store.flow) && j.size() == 3);
             }
             fs::remove_all(base);
         }

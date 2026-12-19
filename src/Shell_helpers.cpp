@@ -171,10 +171,17 @@ void Shell::update_title() {  // helper
 // Undo / Redo say what they would do, and grey when there is nothing: the
 // actions (so buttons and menu items follow), the button tooltips, and the
 // menu's labels -- "Undo Delete “Jade”" names the step before you take it.
+bool Shell::flow_showing() const {  // helper: s013
+    return m_flow_page && m_stack.get_visible_child_name() == "flow";
+}
+
 void Shell::update_undo_ui() {  // helper
-    if (m_act_undo) m_act_undo->set_enabled(m_journal.can_undo());
-    if (m_act_redo) m_act_redo->set_enabled(m_journal.can_redo());
-    const std::string u = m_journal.undo_label(), r = m_journal.redo_label();
+    // s013: while the Flow page shows, Undo / Redo are its journal's.
+    const bool flow = flow_showing();
+    if (m_act_undo) m_act_undo->set_enabled(flow ? m_flow_page->can_undo() : m_journal.can_undo());
+    if (m_act_redo) m_act_redo->set_enabled(flow ? m_flow_page->can_redo() : m_journal.can_redo());
+    const std::string u = flow ? m_flow_page->undo_label() : m_journal.undo_label();
+    const std::string r = flow ? m_flow_page->redo_label() : m_journal.redo_label();
     if (m_edit_menu) {
         m_edit_menu->remove_all();
         m_edit_menu->append(u.empty() ? "Undo" : "Undo " + u, "win.undo");
@@ -230,6 +237,7 @@ void Shell::rescan_inventory() {  // helper: $PATH + distro -> m_inventory -> th
     m_inventory = model::build_inventory(m_catalog, model::HostProbe{});
     m_inventory_page.set_inventory(&m_inventory);
     m_grimoire.refresh_needs();   // s004: a recipe's tools may have turned Installed
+    if (m_flow_page) m_flow_page->refresh_needs();   // s013: the palette's Install buttons
     if (auto lg = log::get(log::Area::Inventory)) {
         const auto c = m_inventory.counts();
         lg->info("scan on {}: {} ready, {} missing, {} unavailable, {} uncatalogued",

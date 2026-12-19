@@ -252,6 +252,8 @@ FlowResult flow_to_recipe(const Flow& f, const NodeLibrary& lib) {
 
     Recipe r;
     r.title = f.title.empty() ? "Untitled flow" : f.title;
+    for (auto& c : r.title)   // the title becomes a "# ..." line: one line
+        if (c == '\n' || c == '\r') c = ' ';
     r.id = "flow-" + slug(r.title);
     r.category = "flows";
     std::string line, intent;
@@ -304,9 +306,10 @@ std::optional<std::string> flow_script(const Flow& f, const NodeLibrary& lib, st
 // ── JSON ────────────────────────────────────────────────────────────────────
 
 std::string encode_flow(const Flow& f) {
-    json j = {{"version", 1}, {"title", f.title}, {"nodes", json::array()}, {"wires", json::array()}};
+    using ojson = nlohmann::ordered_json;   // version first, as a person would write it
+    ojson j = {{"version", 1}, {"title", f.title}, {"nodes", ojson::array()}, {"wires", ojson::array()}};
     for (const auto& n : f.nodes) {
-        json vals = json::object();
+        ojson vals = ojson::object();
         for (const auto& [k, v] : n.values) vals[k] = v;
         j["nodes"].push_back({{"id", n.id}, {"def", n.def}, {"values", vals}, {"x", n.x}, {"y", n.y}, {"note", n.note}});
     }
@@ -440,6 +443,49 @@ Flow make_chain(const NodeLibrary& lib, const std::string& title,
         for (const auto& [k, v] : vals) f = set_value(f, id, k, v);
     }
     return f;
+}
+
+// ── F2 helpers ──────────────────────────────────────────────────────────────
+
+std::string box_line(const Node& n, const NodeDef& d) {
+    Recipe r;
+    r.title = d.title;
+    r.tmpl = d.tmpl;
+    Values v;
+    for (const auto& p : d.params) {
+        Param q = p;
+        q.optional = true;   // shown, never refused: an empty field becomes its NAME
+        std::string val = value_of(n, p);
+        if (val.empty() && !p.optional) {
+            for (const char c : p.id) val += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        }
+        if (p.kind == ParamKind::Number && val.find_first_not_of("0123456789") != std::string::npos)
+            val = p.def.empty() ? "1" : p.def;
+        if (p.kind == ParamKind::Number) q.kind = ParamKind::Text;
+        v[p.id] = val;
+        r.params.push_back(std::move(q));
+    }
+    std::string err;
+    const auto script = assemble(r, v, err);
+    if (!script) return d.tmpl;
+    // "#!/usr/bin/env bash\n# title\n<line>\n" -> the line
+    std::string line = *script;
+    for (int i = 0; i < 2; ++i) line.erase(0, line.find('\n') + 1);
+    while (!line.empty() && line.back() == '\n') line.pop_back();
+    return line;
+}
+
+std::vector<std::size_t> preview_stages(const Flow& f, const NodeLibrary& lib) {
+    std::vector<std::size_t> out;
+    std::size_t stage = 0;
+    bool first = true;
+    for (const auto& id : chain_order(f)) {
+        const NodeDef* d = lib.find(f.find(id)->def);
+        if (!first && !(d && d->join == Join::Redirect)) ++stage;
+        first = false;
+        out.push_back(stage);
+    }
+    return out;
 }
 
 }  // namespace mage::model

@@ -60,6 +60,7 @@ std::vector<NavEntry> mage_nav() {
         {false, "grimoire",  "starred-symbolic",       "Recipes",   "amber"},
         {true,  "",          "",                       "SCRIPTS",   ""},
         {false, "document",  "document-edit-symbolic", "Script",    "violet"},
+        {false, "flow",      "media-playlist-consecutive-symbolic", "Flow", "teal"},   // s013
         {false, "triggers",  "alarm-symbolic",         "Triggers",  "orange"},   // s008
         {true,  "",          "",                       "LEARN",     ""},   // s007
         {false, "tracks",    "view-list-symbolic",     "Tracks",    "rose"},   // s009

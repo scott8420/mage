@@ -95,8 +95,13 @@ void Shell::on_close() {  // handler
 
 // The window's X and win.quit (which calls close()) both arrive here.
 bool Shell::on_close_request() {  // handler
-    if (m_quitting || !(m_doc.open && m_doc.dirty)) return false;   // false: let it close
-    confirm_discard([this] { m_quitting = true; close(); });
+    const bool flow_dirty = m_flow_page && m_flow_page->dirty();     // s013: an unsaved flow asks too
+    if (m_quitting || !((m_doc.open && m_doc.dirty) || flow_dirty)) return false;   // false: let it close
+    confirm_discard([this] {
+        const auto quit = [this] { m_quitting = true; close(); };
+        if (m_flow_page) m_flow_page->confirm_discard(quit);
+        else quit();
+    });
     return true;                                                     // true: not yet
 }
 
@@ -172,6 +177,7 @@ void Shell::on_about() {  // handler: open the About window (dialog-lifetime exe
 // swaps its own store in for core::Stones and comes through here.
 // ─────────────────────────────────────────────────────────────────────────────
 void Shell::on_undo() {  // handler: take the last step back
+    if (flow_showing()) { m_flow_page->undo(); return; }   // s013
     const auto r = m_journal.undo();
     if (!r.done) return;
     m_sel = r.selection.empty() ? std::string{} : r.selection.front();
@@ -179,6 +185,7 @@ void Shell::on_undo() {  // handler: take the last step back
 }
 
 void Shell::on_redo() {  // handler: put the undone step back
+    if (flow_showing()) { m_flow_page->redo(); return; }   // s013
     const auto r = m_journal.redo();
     if (!r.done) return;
     m_sel = r.selection.empty() ? std::string{} : r.selection.front();

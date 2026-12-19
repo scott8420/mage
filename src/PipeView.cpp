@@ -141,8 +141,10 @@ void PipeView::paint(Stage& s) {
     s.head->set_markup("<span alpha=\"60%\">" + std::to_string(n) + "</span>  <tt><b>" + esc(first_line) +
                        (first_line.size() < s.text.size() ? " …" : "") + "</b></tt>");
     if (!s.done) {
-        s.body->set_markup("<span alpha=\"60%\"><i>" + std::string(m_next + 1 == n ? "running…" : "waiting") +
-                           "</i></span>");
+        const std::string w = "<span alpha=\"60%\"><i>" + std::string(m_next + 1 == n ? "running…" : "waiting") +
+                              "</i></span>";
+        s.body->set_markup(w);
+        if (on_painted) on_painted(n - 1, w);
         return;
     }
     std::string m;
@@ -175,6 +177,7 @@ void PipeView::paint(Stage& s) {
     else if (s.exit_code != 0)
         m += "\n<span alpha=\"60%\"><small>exit status " + std::to_string(s.exit_code) + "</small></span>";
     s.body->set_markup(m);
+    if (on_painted) on_painted(n - 1, m);
 }
 
 void PipeView::run_next() {

@@ -140,4 +140,27 @@ Flow set_value(const Flow& f, const std::string& node, const std::string& param,
 Flow make_chain(const NodeLibrary& lib, const std::string& title,
                 const std::vector<std::pair<std::string, Values>>& boxes);
 
+// ── F2: what the page needs from the model ──────────────────────────────────
+
+// The bash one box stands for, with its values ("grep -i -- WARN"); empty
+// fields shown as their names in capitals (PATTERN). For the box's hover.
+std::string box_line(const Node& n, const NodeDef& d);
+
+// For each box in chain order, which stage of the pipeline it is: a pipe box
+// starts a new stage, a redirect sink shares the stage before it. The Data
+// flow preview runs per stage; the page paints each stage's output on its box.
+std::vector<std::size_t> preview_stages(const Flow& f, const NodeLibrary& lib);
+
+// The undo store (core::Journal's contract): one record, "flow", whose value is
+// the whole flow. Every edit is put(new flow) inside Journal::run, so undo puts
+// the old flow back whole. A flow is small; copying it is cheaper than being
+// clever.
+struct FlowStore {
+    using Id    = std::string;
+    using Value = Flow;
+    Flow flow;
+    std::optional<Flow> get(const Id&) const { return flow; }
+    void put(const Id&, const std::optional<Flow>& v) { if (v) flow = *v; }
+};
+
 }  // namespace mage::model

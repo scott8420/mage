@@ -1,0 +1,152 @@
+#pragma once
+// FlowPage -- s013, stage F2 of the flow editor (docs/flow-editor.md): draw
+// the pipeline as a STACK of boxes (Scott, s012: stack first, canvas at F5).
+//
+//   boxes      | [title of the flow]        New  Open…  Save  Save as…
+//   (palette)  | ┌ 1 Read a file      cat ┐  ↑ ↓ ✕
+//   Start with |  File [server.log    ][…]
+//   Then       | └────────────────────────┘
+//   End with   |      ↓ |
+//              | ┌ 2 Keep lines ...  grep ┐
+//              | ...
+//              | problems, in words
+//              | Teach / Just do it
+//              | The script Mage writes (coloured by owner)
+//              | [Preview]  [Open as script]
+//
+// A renderer over model::Flow. Every edit is a pure model::stack_* / set_value
+// call run through the page's journal (core::Journal over model::FlowStore),
+// so each is one undo step; typing in a field merges like typing. Preview runs
+// the flow's pipeline through Data flow (PipeView) in the sandbox and paints
+// each stage's output on the box it belongs to.
+#include "widgets/Widgets.hpp"
+#include "core/Undo.hpp"
+#include "model/Flow.hpp"
+#include "model/Inventory.hpp"
+#include "model/Concept.hpp"
+#include "TeachBar.hpp"
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace Gtk { class Entry; class Label; class ListBoxRow; class Widget; }
+
+namespace mage {
+
+class ScriptView;
+class PipeView;
+
+class FlowPage : public widgets::Box {
+public:
+    FlowPage(std::string_view name, const model::Inventory* inv, bool dark);
+    ~FlowPage() override;
+
+    void set_library(const model::NodeLibrary* lib);   // kept by pointer
+    void set_sandbox(const std::string& dir) { m_sandbox = dir; }
+    void refresh_needs();   // after a rescan: Install buttons may go
+
+    // ── the journal, for the window's Undo / Redo while this page shows ──
+    bool        can_undo() const { return m_journal.can_undo(); }
+    bool        can_redo() const { return m_journal.can_redo(); }
+    std::string undo_label() const { return m_journal.undo_label(); }
+    std::string redo_label() const { return m_journal.redo_label(); }
+    void        undo();
+    void        redo();
+    std::function<void()> on_journal;   // Undo / Redo changed: re-label the menu
+
+    // ── the document ──
+    bool dirty() const;
+    // "Save changes?" when dirty, then `then` (also used by the window's close).
+    void confirm_discard(std::function<void()> then);
+
+    std::function<void(const std::string& tool, const std::string& package)> on_install;
+    std::function<void(const std::string& script)> on_open_script;
+    std::function<void(const std::string& id)>     on_concept;
+
+    // s007 teaching: Teach / Just do it for the flow page ("flow").
+    std::function<bool(const std::string& task)>            teaching;
+    std::function<void(const std::string& task, bool teach)> on_teach;
+    void set_mastery(const model::Mastery* m) { m_mastery = m; }
+    void sync_teaching();
+
+    // For the selftest-free smoke path and tests: the flow as it stands.
+    const model::Flow& flow() const { return m_store.flow; }
+
+private:
+    using Journal = core::Journal<model::FlowStore>;
+
+    // Every edit goes through here: one step, then repaint.
+    // `select_after`: the box chosen once it is done (kept with the step, so
+    // undo hands back the one chosen before and redo this one).
+    void edit(const std::string& label, const model::Flow& next, const std::string& merge_key = {},
+              bool rebuild_cards = true, std::optional<std::string> select_after = std::nullopt);
+    void add_box(const std::string& def);
+    void repaint(bool rebuild_cards);
+    void rebuild_palette();
+    void rebuild_cards();
+    void repaint_script();
+    void repaint_cards_state();   // selection, lines on each card (no rebuild)
+    void pick_path(const model::Param& p, Gtk::Entry* entry);
+    void select(const std::string& id);
+    void preview();
+
+    void do_new();
+    void do_open();
+    void do_save(std::function<void()> then = {});
+    void do_save_as(std::function<void()> then = {});
+    bool save_to(const std::string& path);
+    void load(const std::string& path);
+    void note_saved();
+    std::string display_name() const;
+    bool explaining() const;
+
+    const model::Inventory*   m_inv = nullptr;
+    const model::NodeLibrary* m_lib = nullptr;
+    const model::Mastery*     m_mastery = nullptr;
+    model::FlowStore          m_store;
+    Journal                   m_journal{m_store};
+    model::Flow               m_saved;      // as last saved / opened (dirty = differs)
+    std::string               m_path;       // "" = never saved
+    std::string               m_selected;   // a box id ("" = none)
+    std::string               m_sandbox;
+    std::string               m_script;     // the last good bash ("" = none)
+    bool                      m_painting = false;
+    bool                      m_revealed = false;
+    std::map<std::string, std::string> m_preview_out;   // box id -> markup of its stage
+
+    struct Card {
+        std::string  id;
+        Gtk::Widget* frame = nullptr;
+        Gtk::Label*  line = nullptr;      // the bash it stands for (Teach)
+        Gtk::Label*  idea = nullptr;      // "Idea: Pipes" (Teach)
+        Gtk::Label*  out = nullptr;       // the preview
+        std::map<std::string, Gtk::Entry*> entries;   // param id -> entry (text kinds)
+    };
+    std::vector<Card> m_cards;
+
+    struct PaletteRow { std::string def; Gtk::ListBoxRow* row = nullptr; };
+    std::vector<PaletteRow> m_palette_rows;
+
+    widgets::ListBox        m_palette;
+    widgets::Entry          m_title;
+    widgets::Label          m_file;
+    widgets::Button         m_new, m_open, m_save, m_save_as;
+    widgets::ScrolledWindow m_scroll;
+    widgets::Box            m_main;
+    widgets::Box            m_cards_box;
+    widgets::Label          m_empty;
+    widgets::Label          m_problems;
+    TeachBar                m_teach_bar;
+    widgets::TextView       m_bash;
+    widgets::Label          m_preview_note;
+    widgets::Button         m_preview, m_open_script;
+    std::unique_ptr<ScriptView> m_colour;
+    std::unique_ptr<PipeView>   m_pipe;
+};
+
+}  // namespace mage

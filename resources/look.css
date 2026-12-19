@@ -263,3 +263,8 @@ window.look.tint-emerald button.act {
   background-image: linear-gradient(160deg, #6ee7b7 0%, #059669 100%);
   box-shadow: 0 6px 22px rgba(52,211,153,0.35);
 }
+
+/* s013: the Flow page. The chosen box gets a brighter edge. */
+window.look .flow-box { border: 1px solid alpha(currentColor, 0.10); }
+window.look .flow-box.selected-box { border-color: alpha(currentColor, 0.55); }
+.flow-box.selected-box { outline: 1px solid alpha(currentColor, 0.4); }

@@ -166,6 +166,7 @@ add_executable(mage
     # s008: triggers -- the systemd seam and the Triggers page. docs/triggers.md.
     src/Systemd.cpp
     src/TriggersPage.cpp
+    src/FlowPage.cpp
     # s009: lesson tracks. docs/lesson-tracks.md.
     src/TracksPage.cpp
 )

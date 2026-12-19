@@ -268,6 +268,9 @@ void Shell::build_pages() {  // zone: the pattern pages
     // The Document page (the document-lifecycle stone).
     build_document_page();
 
+    // s013 -- the flow editor: draw the pipeline, Mage writes the bash.
+    build_flow_page();
+
     // s008 -- milestone 7: scripts that run on their own.
     build_triggers_page();
 
@@ -603,6 +606,38 @@ void Shell::on_new_trigger() {  // handler
     if (!m_triggers_page) return;
     m_stack.set_visible_child("triggers");
     m_triggers_page->new_from_script();
+}
+
+void Shell::build_flow_page() {  // zone: the Flow page (s013, F2)
+    std::string error;
+    try {
+        auto bytes = Gio::Resource::lookup_data_global("/io/github/scott8420/Mage/nodes.json");
+        gsize size = 0;
+        const auto* data = static_cast<const char*>(bytes->get_data(size));
+        if (auto lib = model::parse_node_library(std::string(data, size), &m_catalog, error)) m_nodes = std::move(*lib);
+    } catch (const Glib::Error& e) {
+        error = e.what();
+    }
+    if (auto lg = log::get(log::Area::Inventory)) {
+        if (error.empty()) lg->info("flow boxes: {}", m_nodes.defs.size());
+        else lg->error("flow boxes: {}", error);
+    }
+    m_flow_page = std::make_unique<FlowPage>("shell.flow.page", &m_inventory, look::enabled());
+    m_flow_page->on_install = [this](const std::string& tool, const std::string& pkg) { on_install_tool(tool, pkg); };
+    m_flow_page->on_open_script = [this](const std::string& text) { on_open_script(text); };
+    m_flow_page->on_concept = [this](const std::string& id) { show_concept(id); };
+    m_flow_page->on_journal = [this] { update_undo_ui(); };
+    m_flow_page->teaching = [this](const std::string& task) { return m_mastery.teach(task); };
+    m_flow_page->on_teach = [this](const std::string& task, bool teach) {
+        m_mastery.set_teach(task, teach);
+        save_mastery();
+    };
+    m_flow_page->set_mastery(&m_mastery);
+    m_flow_page->set_sandbox((std::filesystem::path(Glib::get_user_cache_dir()) / "mage" / "sandbox").string());
+    m_flow_page->set_library(&m_nodes);
+    m_stack.add(*m_flow_page, "flow", "Flow");
+    // Undo / Redo say what they would do on the page that shows.
+    m_stack.property_visible_child_name().signal_changed().connect([this] { update_undo_ui(); });
 }
 
 }  // namespace mage

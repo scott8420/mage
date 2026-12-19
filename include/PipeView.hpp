@@ -36,6 +36,12 @@ public:
 
     std::function<void(const std::string& id)> on_concept;   // the "Pipes" link
 
+    // s013 (flow page): each stage's body as it is painted (waiting, running,
+    // its output), so the Flow page can show it on the box the stage belongs
+    // to. The intro line says why nothing runs (no sandbox, a guardrail).
+    std::function<void(std::size_t stage, const std::string& markup)> on_painted;
+    std::string intro_markup() const { return m_intro.get_label().raw(); }
+
 private:
     struct Stage {
         std::string text;    // the stage's own words

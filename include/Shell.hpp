@@ -15,6 +15,8 @@
 #include "TeachBar.hpp"
 #include "TriggersPage.hpp"   // s008: triggers
 #include "TracksPage.hpp"     // s009: lesson tracks
+#include "FlowPage.hpp"       // s013: the flow editor (F2, a stack)
+#include "model/Flow.hpp"
 #include "GrimoirePage.hpp"  // s004: recipes + wizard
 #include "model/Recipe.hpp"
 #include "model/Catalog.hpp"
@@ -159,6 +161,8 @@ private:
     void sync_doc_teaching();                     // category: helper: s007 -- the Script page's teach bar
     std::string doc_task() const;                 // category: helper: s007 -- "file:<path>" / "file:"
     void build_grimoire_page();                   // category: zone: s004 -- load the recipes, the Recipes page
+    void build_flow_page();                       // category: zone: s013 -- load nodes.json, the Flow page
+    bool flow_showing() const;                    // category: helper: s013 -- Undo / Redo belong to the Flow page
 
     // Titlebar: brand logo (start) + hamburger (end).
     widgets::Button     m_logo_button;   // frameless brand mark; opens About
@@ -254,6 +258,11 @@ private:
     // the next clean run (or installed trigger) marks it done.
     std::unique_ptr<TracksPage>   m_tracks_page;
     std::string                   m_pending_step, m_pending_trigger_step;
+    // s013 -- the flow editor (F2): the boxes (data) before the page that
+    // points into them. The page keeps its own journal; Undo / Redo go to it
+    // while it shows.
+    model::NodeLibrary            m_nodes;
+    std::unique_ptr<FlowPage>     m_flow_page;
 };
 
 }  // namespace mage
