@@ -635,6 +635,16 @@ void Shell::build_flow_page() {  // zone: the Flow page (s013, F2)
     m_flow_page->set_mastery(&m_mastery);
     m_flow_page->set_sandbox((std::filesystem::path(Glib::get_user_cache_dir()) / "mage" / "sandbox").string());
     m_flow_page->set_library(&m_nodes);
+    try {   // F5: the example flows
+        auto bytes = Gio::Resource::lookup_data_global("/io/github/scott8420/Mage/flow-examples.json");
+        gsize size = 0;
+        const auto* data = static_cast<const char*>(bytes->get_data(size));
+        std::string err;
+        if (auto ex = model::parse_flow_examples(std::string(data, size), err)) m_flow_page->set_examples(std::move(*ex));
+        else if (auto lg = log::get(log::Area::Inventory)) lg->error("flow examples: {}", err);
+    } catch (const Glib::Error& e) {
+        if (auto lg = log::get(log::Area::Inventory)) lg->error("flow examples: {}", e.what());
+    }
     m_stack.add(*m_flow_page, "flow", "Flow");
     // Undo / Redo say what they would do on the page that shows.
     m_stack.property_visible_child_name().signal_changed().connect([this] { update_undo_ui(); });

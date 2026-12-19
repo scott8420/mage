@@ -1,4 +1,6 @@
 #pragma once
+#include <gtkmm/menubutton.h>
+#include <gtkmm/popover.h>
 // FlowPage -- the flow editor (docs/flow-editor.md). s013 (F2) drew the
 // pipeline as a stack; s014 (F3) makes it a CANVAS (Scott: "flowing like a
 // mindmap"): tiles placed anywhere, folded to a title and one line, opened to
@@ -55,6 +57,7 @@ public:
     ~FlowPage() override;
 
     void set_library(const model::NodeLibrary* lib);   // kept by pointer
+    void set_examples(std::vector<model::Flow> examples);   // F5: the Examples menu
     void set_sandbox(const std::string& dir) { m_sandbox = dir; }
     void refresh_needs();   // after a rescan: Install buttons may go
 
@@ -166,6 +169,9 @@ private:
     widgets::Label          m_file;
     widgets::Button         m_new, m_open, m_save, m_save_as;
     widgets::Button         m_tidy;   // F4: lay the tiles out again (auto_layout), one undo step
+    Gtk::MenuButton         m_examples_button;   // F5: flows that ship with Mage
+    std::vector<model::Flow> m_examples;
+    void open_flow(model::Flow f, const std::string& path);   // load() and the examples
     widgets::ScrolledWindow m_scroll;
     widgets::Box            m_main;
     Gtk::Overlay            m_canvas;

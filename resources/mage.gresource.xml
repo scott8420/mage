@@ -27,5 +27,6 @@
     <file alias="recipes.json">recipes/recipes.json</file>
     <!-- s012: the flow editor's boxes (model/Flow.hpp). F2 reads them. -->
     <file alias="nodes.json">flow/nodes.json</file>
+    <file alias="flow-examples.json">flow/examples.json</file>
   </gresource>
 </gresources>

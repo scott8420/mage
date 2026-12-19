@@ -279,7 +279,16 @@ std::string body_of(const Flow& f, const NodeLibrary& lib, const std::string& st
             out += ind + "fi\n";
             break;
         }
-        out += ind + piece(n, d) + "\n";
+        // A box may take several lines (a media box names things first): indent each.
+        const std::string text = piece(n, d);
+        std::size_t at = 0;
+        while (at <= text.size()) {
+            const auto nl = text.find('\n', at);
+            const std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+            out += (line.empty() ? std::string() : ind + line) + "\n";
+            if (nl == std::string::npos) break;
+            at = nl + 1;
+        }
         id = next_of(f, id, "");
     }
     return out;
@@ -516,6 +525,24 @@ std::optional<Flow> parse_flow(const std::string& text, std::string& error) {
             f.wires.push_back(std::move(w));
         }
     return f;
+}
+
+std::optional<std::vector<Flow>> parse_flow_examples(const std::string& text, std::string& error) {
+    error.clear();
+    json j;
+    try { j = json::parse(text); }
+    catch (const std::exception& e) { error = std::string("not valid JSON: ") + e.what(); return std::nullopt; }
+    if (!j.is_object() || j.value("version", 0) != 1 || !j.contains("examples") || !j["examples"].is_array()) {
+        error = "not a version 1 examples file";
+        return std::nullopt;
+    }
+    std::vector<Flow> out;
+    for (const auto& ej : j["examples"]) {
+        auto f = parse_flow(ej.dump(), error);
+        if (!f) { error = "example " + std::to_string(out.size() + 1) + ": " + error; return std::nullopt; }
+        out.push_back(std::move(*f));
+    }
+    return out;
 }
 
 // ── The stack ───────────────────────────────────────────────────────────────

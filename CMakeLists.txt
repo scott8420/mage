@@ -87,6 +87,7 @@ target_compile_definitions(mage_selftest PRIVATE
     MAGE_LOOK_CSS="${CMAKE_CURRENT_SOURCE_DIR}/resources/look.css"
     MAGE_RECIPES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/recipes/recipes.json"
     MAGE_NODES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/flow/nodes.json"
+    MAGE_FLOW_EXAMPLES_FILE="${CMAKE_CURRENT_SOURCE_DIR}/resources/flow/examples.json"
     MAGE_CMAKELISTS="${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt")
 
 # ── App resources (gresource) -- the RESOURCE-PIPELINE paradigm ────────────────

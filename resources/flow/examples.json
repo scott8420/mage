@@ -1,0 +1,75 @@
+{
+  "version": 1,
+  "examples": [
+    {
+      "version": 1, "title": "Pull the audio out of videos",
+      "nodes": [
+        { "id": "n1", "def": "files-of-type", "values": { "folder": ".", "types": "mp4 mkv" } },
+        { "id": "n2", "def": "for-each-file", "values": {} },
+        { "id": "n3", "def": "if-has-audio", "values": {} },
+        { "id": "n4", "def": "extract-audio", "values": { "folder": "audio" } },
+        { "id": "n5", "def": "say-name", "values": {} }
+      ],
+      "wires": [
+        { "from": "n1", "to": "n2", "kind": "files" },
+        { "from": "n2", "to": "n3", "kind": "file" },
+        { "from": "n3", "to": "n4", "kind": "file", "port": "yes" },
+        { "from": "n3", "to": "n5", "kind": "file", "port": "no" }
+      ]
+    },
+    {
+      "version": 1, "title": "Make small copies of photos",
+      "nodes": [
+        { "id": "n1", "def": "files-of-type", "values": { "folder": ".", "types": "jpg jpeg png" } },
+        { "id": "n2", "def": "for-each-file", "values": {} },
+        { "id": "n3", "def": "resize-image", "values": { "size": "1600x1600>", "folder": "small" } }
+      ],
+      "wires": [
+        { "from": "n1", "to": "n2", "kind": "files" },
+        { "from": "n2", "to": "n3", "kind": "file" }
+      ]
+    },
+    {
+      "version": 1, "title": "Move big videos aside",
+      "nodes": [
+        { "id": "n1", "def": "files-of-type", "values": { "folder": ".", "types": "mp4 mkv mov" } },
+        { "id": "n2", "def": "for-each-file", "values": {} },
+        { "id": "n3", "def": "if-bigger-than", "values": { "megabytes": "500" } },
+        { "id": "n4", "def": "move-to-folder", "values": { "folder": "big" } },
+        { "id": "n5", "def": "show-size", "values": {} }
+      ],
+      "wires": [
+        { "from": "n1", "to": "n2", "kind": "files" },
+        { "from": "n2", "to": "n3", "kind": "file" },
+        { "from": "n3", "to": "n4", "kind": "file", "port": "yes" },
+        { "from": "n3", "to": "n5", "kind": "file", "port": "no" }
+      ]
+    },
+    {
+      "version": 1, "title": "Which logs have warnings",
+      "nodes": [
+        { "id": "n1", "def": "files-of-type", "values": { "folder": ".", "types": "log" } },
+        { "id": "n2", "def": "for-each-file", "values": {} },
+        { "id": "n3", "def": "if-has-pattern", "values": { "pattern": "WARN", "ignore_case": "true" } },
+        { "id": "n4", "def": "count-matches-in", "values": { "pattern": "WARN", "ignore_case": "true" } }
+      ],
+      "wires": [
+        { "from": "n1", "to": "n2", "kind": "files" },
+        { "from": "n2", "to": "n3", "kind": "file" },
+        { "from": "n3", "to": "n4", "kind": "file", "port": "yes" }
+      ]
+    },
+    {
+      "version": 1, "title": "Warnings, counted",
+      "nodes": [
+        { "id": "n1", "def": "read-file", "values": { "file": "server.log" } },
+        { "id": "n2", "def": "keep-lines", "values": { "pattern": "WARN", "ignore_case": "false" } },
+        { "id": "n3", "def": "count-lines", "values": {} }
+      ],
+      "wires": [
+        { "from": "n1", "to": "n2", "kind": "text" },
+        { "from": "n2", "to": "n3", "kind": "text" }
+      ]
+    }
+  ]
+}

@@ -144,6 +144,10 @@ std::optional<std::string> flow_script(const Flow& f, const NodeLibrary& lib, st
 std::string            encode_flow(const Flow& f);
 std::optional<Flow>    parse_flow(const std::string& json, std::string& error);
 
+// F5: the example flows that ship with Mage (resources/flow/examples.json:
+// { "version": 1, "examples": [ <a .mageflow object>, ... ] }).
+std::optional<std::vector<Flow>> parse_flow_examples(const std::string& json, std::string& error);
+
 // ── The stack (F2's page): pure edits that keep the wires a single chain. ────
 // A new box gets the next free id "nN", the def's defaults, and a wire from
 // the box before it of that box's out kind.

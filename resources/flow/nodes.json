@@ -340,6 +340,117 @@
         { "id": "folder", "kind": "folder", "label": "Folder", "help": "The folder to look in." }
       ],
       "template": "[[ -e {{folder}}/\"${file##*/}\" ]]"
+    },
+    {
+      "id": "media-info",
+      "title": "Show its media info",
+      "what": "What is inside the file: its streams (video, audio) and how long it runs.",
+      "tool": "ffmpeg",
+      "concept": "substitution",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [],
+      "template": "printf '%s\\n' \"$file\"\nffprobe -v error -show_entries stream=codec_type,codec_name:format=duration -of compact=p=0 \"$file\""
+    },
+    {
+      "id": "extract-audio",
+      "title": "Pull out its audio",
+      "what": "Saves the sound as its own file, as it is (no re-encoding, so no loss); ffprobe looks at the sound first to pick the right ending.",
+      "tool": "ffmpeg",
+      "concept": "substitution",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [
+        { "id": "folder", "kind": "folder", "label": "Into folder", "default": "audio", "help": "Where the audio files go; made if it is not there." }
+      ],
+      "template": "name=${file##*/}\ncodec=$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 \"$file\")\ncase $codec in\n    aac) ending=m4a ;;\n    mp3|opus|flac) ending=$codec ;;\n    vorbis) ending=ogg ;;\n    *) ending=mka ;;\nesac\nmkdir -p -- {{folder}} && ffmpeg -nostdin -loglevel error -n -i \"$file\" -vn -c:a copy {{folder}}/\"${name%.*}.$ending\""
+    },
+    {
+      "id": "convert-audio",
+      "title": "Turn its sound into",
+      "what": "Re-encodes the sound to another kind (mp3, ogg, flac, wav...); ffmpeg picks the codec from the ending.",
+      "tool": "ffmpeg",
+      "concept": "variables",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [
+        { "id": "to", "kind": "text", "label": "Ending", "default": "mp3", "help": "mp3, ogg, opus, flac, wav, m4a." },
+        { "id": "folder", "kind": "folder", "label": "Into folder", "default": "audio", "help": "Where the new files go; made if it is not there." }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && ffmpeg -nostdin -loglevel error -n -i \"$file\" -vn {{folder}}/\"${name%.*}\".{{to}}"
+    },
+    {
+      "id": "convert-video",
+      "title": "Turn it into another video kind",
+      "what": "Re-encodes the video to another kind (mp4, mkv, webm...); ffmpeg picks the codecs from the ending.",
+      "tool": "ffmpeg",
+      "concept": "variables",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [
+        { "id": "to", "kind": "text", "label": "Ending", "default": "mp4", "help": "mp4, mkv, webm, mov." },
+        { "id": "folder", "kind": "folder", "label": "Into folder", "default": "converted", "help": "Where the new files go; made if it is not there." }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && ffmpeg -nostdin -loglevel error -n -i \"$file\" {{folder}}/\"${name%.*}\".{{to}}"
+    },
+    {
+      "id": "resize-video",
+      "title": "Make the video smaller",
+      "what": "Scales the picture down to a height (the width follows); the sound is copied as it is.",
+      "tool": "ffmpeg",
+      "concept": "variables",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [
+        { "id": "height", "kind": "number", "label": "Height", "default": "720", "help": "In pixels: 1080, 720, 480." },
+        { "id": "folder", "kind": "folder", "label": "Into folder", "default": "smaller", "help": "Where the new files go; made if it is not there." }
+      ],
+      "template": "mkdir -p -- {{folder}} && ffmpeg -nostdin -loglevel error -n -i \"$file\" -vf scale=-2:{{height|int}} -c:a copy {{folder}}/\"${file##*/}\""
+    },
+    {
+      "id": "cut-clip",
+      "title": "Keep a part of it",
+      "what": "Copies a stretch of the video or sound, from a start time for some seconds (no re-encoding).",
+      "tool": "ffmpeg",
+      "concept": "variables",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [
+        { "id": "start", "kind": "text", "label": "Start at", "default": "00:00:00", "help": "hh:mm:ss, or seconds." },
+        { "id": "seconds", "kind": "number", "label": "Seconds", "default": "30", "help": "How long the part is." },
+        { "id": "folder", "kind": "folder", "label": "Into folder", "default": "clips", "help": "Where the parts go; made if it is not there." }
+      ],
+      "template": "mkdir -p -- {{folder}} && ffmpeg -nostdin -loglevel error -n -ss {{start}} -t {{seconds|int}} -i \"$file\" -c copy {{folder}}/\"${file##*/}\""
+    },
+    {
+      "id": "resize-image",
+      "title": "Make the picture smaller",
+      "what": "Shrinks a picture to fit a size, keeping its shape; pictures already smaller stay as they are.",
+      "tool": "magick",
+      "concept": "quoting",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [
+        { "id": "size", "kind": "text", "label": "Fit in", "default": "1600x1600>", "help": "WIDTHxHEIGHT; the > means only shrink, never grow." },
+        { "id": "folder", "kind": "folder", "label": "Into folder", "default": "small", "help": "Where the new pictures go; made if it is not there." }
+      ],
+      "template": "mkdir -p -- {{folder}} && magick \"$file\" -resize {{size}} {{folder}}/\"${file##*/}\""
+    },
+    {
+      "id": "convert-image",
+      "title": "Turn the picture into",
+      "what": "Saves the picture as another kind (jpg, png, webp...); ImageMagick picks the format from the ending.",
+      "tool": "magick",
+      "concept": "variables",
+      "kind": "step", "in": "file", "out": "file",
+      "params": [
+        { "id": "to", "kind": "text", "label": "Ending", "default": "jpg", "help": "jpg, png, webp, gif." },
+        { "id": "folder", "kind": "folder", "label": "Into folder", "default": "converted", "help": "Where the new pictures go; made if it is not there." }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && magick \"$file\" {{folder}}/\"${name%.*}\".{{to}}"
+    },
+    {
+      "id": "if-has-audio",
+      "title": "If it has sound",
+      "what": "Yes when the file has an audio stream (ffprobe looks); no when it is silent or not media.",
+      "tool": "ffmpeg",
+      "concept": "substitution",
+      "kind": "test", "in": "file", "out": "file",
+      "params": [],
+      "template": "[[ -n $(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 \"$file\") ]]"
     }
   ]
 }

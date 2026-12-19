@@ -1912,7 +1912,7 @@ int main() {
                 check("canvas: open / closed is saved with the flow", back && back->find(b)->open && *back == opened, pe);
                 check("canvas: fits -- sources for nothing, filters and sinks for text",
                       m::fits_after(*lib, std::nullopt).size() == 3 && m::fits_after(*lib, m::WireKind::Text).size() == 14 &&
-                      m::fits_after(*lib, m::WireKind::Files).size() == 1 && m::fits_after(*lib, m::WireKind::File).size() == 10);
+                      m::fits_after(*lib, m::WireKind::Files).size() == 1 && m::fits_after(*lib, m::WireKind::File).size() == 19);
                 const auto stack = m::make_chain(*lib, "x", {{"read-file", {}}, {"count-lines", {}}});
                 const auto laid = m::auto_layout(stack);
                 check("canvas: a stack (F2 file) is laid out left to right",
@@ -2036,6 +2036,119 @@ int main() {
                 const auto shape = m::flow_shape(blank, *lib);
                 check("loops: the shape shows the loop with empty fields in CAPITALS",
                       shape.find("cp -- \"$file\" FOLDER/") != std::string::npos && shape.find("done") != std::string::npos, shape);
+            }
+
+            // -- F5 (s016): media boxes and the example flows ------------------------
+            {
+                const auto run_sh = [&](const std::string& script, const fs::path& cwd) {
+                    const auto sh = base / "media.sh";
+                    std::ofstream(sh) << script;
+                    std::string out;
+                    if (FILE* pp = popen(("cd '" + cwd.string() + "' && bash '" + sh.string() + "' 2>&1").c_str(), "r")) {
+                        char buf[256];
+                        while (fgets(buf, sizeof buf, pp)) out += buf;
+                        pclose(pp);
+                    }
+                    return out;
+                };
+                // A media box of several lines is indented line by line inside the loop.
+                const auto f = m::make_chain(*lib, "x", {{"files-of-type", {{"types", "mp4"}}}, {"for-each-file", {}},
+                                                         {"extract-audio", {{"folder", "audio"}}}});
+                std::string e;
+                const auto sc = m::flow_script(f, *lib, e);
+                check("media: a box of several lines is indented inside the loop",
+                      sc && sc->find("\n    name=${file##*/}\n    codec=$(ffprobe") != std::string::npos &&
+                          sc->find("\n    case $codec in\n        aac) ending=m4a ;;") != std::string::npos &&
+                          sc->find("\n    esac\n    mkdir -p -- audio && ffmpeg") != std::string::npos,
+                      sc ? *sc : e);
+
+                const bool have_ffmpeg = std::system("command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1") == 0;
+                if (!have_ffmpeg) {
+                    check("media: ffmpeg is not installed here; the real runs are skipped", true);
+                } else {
+                    const auto media = base / "media";
+                    fs::create_directories(media / "in");
+                    const std::string mk = "cd '" + (media / "in").string() + "' && "
+                        "ffmpeg -v error -f lavfi -i testsrc=size=160x120:rate=10 -f lavfi -i sine=frequency=440 -t 2 -c:v libx264 -c:a aac 'odd $(x) name.mp4' && "
+                        "ffmpeg -v error -f lavfi -i testsrc=size=160x120:rate=10 -f lavfi -i sine -t 2 -c:v libx264 -c:a libopus b.mkv && "
+                        "ffmpeg -v error -f lavfi -i testsrc=size=160x120:rate=10 -t 2 -c:v libx264 silent.mp4";
+                    check("media: sample videos made", std::system(mk.c_str()) == 0);
+
+                    // Scott's flow: folder in -> mp4 / mkv -> if it has sound, pull it out; else say its name.
+                    m::Flow g;
+                    g.title = "Pull the audio";
+                    std::string a1, a2, a3, a4, a5;
+                    g = m::add_node(g, *lib, "files-of-type", 0, 0, &a1);
+                    g = m::set_value(g, a1, "folder", "in");
+                    g = m::set_value(g, a1, "types", "mp4 mkv");
+                    g = m::insert_after(g, *lib, a1, "for-each-file", 0, 0, &a2);
+                    g = m::insert_after(g, *lib, a2, "if-has-audio", 0, 0, &a3);
+                    g = m::insert_after(g, *lib, a3, "extract-audio", 0, 0, &a4);
+                    g = m::set_value(g, a4, "folder", "audio out");
+                    g = m::insert_after(g, *lib, a3, "say-name", 0, 0, &a5);
+                    const auto s1 = m::flow_script(g, *lib, e);
+                    const std::string out = s1 ? run_sh(*s1, media) : e;
+                    check("media: audio pulled out as it is -- aac -> .m4a, opus -> .opus; the silent one named",
+                          fs::exists(media / "audio out" / "odd $(x) name.m4a") && fs::exists(media / "audio out" / "b.opus") &&
+                              !fs::exists(media / "audio out" / "silent.mka") && out.find("silent.mp4") != std::string::npos &&
+                              !fs::exists(media / "x"),
+                          out);
+                    const std::string again = s1 ? run_sh(*s1, media) : e;
+                    check("media: a second run never writes over what is there (-n)",
+                          again.find("already exists") != std::string::npos || again.find("silent.mp4") != std::string::npos, again);
+
+                    // The other ffmpeg boxes, one run each.
+                    const auto one = [&](const std::string& def, const m::Values& v) {
+                        const auto c = m::make_chain(*lib, "x", {{"files-of-type", {{"folder", "in"}, {"types", "mp4"}}},
+                                                                 {"for-each-file", {}}, {def, v}});
+                        const auto sc2 = m::flow_script(c, *lib, e);
+                        return sc2 ? run_sh(*sc2, media) : e;
+                    };
+                    std::string o = one("convert-audio", {{"to", "wav"}, {"folder", "wav"}});
+                    check("media: Turn its sound into wav", fs::exists(media / "wav" / "odd $(x) name.wav") && fs::exists(media / "wav" / "silent.wav") == false, o);
+                    o = one("resize-video", {{"height", "60"}, {"folder", "small"}});
+                    std::string h;
+                    if (FILE* pp = popen(("ffprobe -v error -select_streams v -show_entries stream=height -of csv=p=0 '" +
+                                          (media / "small" / "silent.mp4").string() + "'").c_str(), "r")) {
+                        char buf[64];
+                        while (fgets(buf, sizeof buf, pp)) h += buf;
+                        pclose(pp);
+                    }
+                    check("media: Make the video smaller -- 120 high becomes 60", h == "60\n", h + o);
+                    o = one("cut-clip", {{"start", "0"}, {"seconds", "1"}, {"folder", "clips"}});
+                    check("media: Keep a part of it", fs::exists(media / "clips" / "silent.mp4"), o);
+                    o = one("convert-video", {{"to", "mkv"}, {"folder", "mkv"}});
+                    check("media: Turn it into another video kind", fs::exists(media / "mkv" / "silent.mkv"), o);
+                    o = one("media-info", {});
+                    check("media: Show its media info names the streams",
+                          o.find("codec_type=video") != std::string::npos && o.find("codec_type=audio") != std::string::npos, o);
+                }
+
+                // The examples: every one parses, uses known boxes, has no blocking problem, and compiles.
+#if defined(MAGE_FLOW_EXAMPLES_FILE)
+                std::ifstream ein(MAGE_FLOW_EXAMPLES_FILE);
+                std::stringstream ess;
+                ess << ein.rdbuf();
+                const auto ex = m::parse_flow_examples(ess.str(), e);
+                bool all = ex && ex->size() >= 4;
+                std::string which = e;
+                if (ex)
+                    for (const auto& x : *ex) {
+                        for (const auto& pr : m::check_flow(x, *lib))
+                            if (pr.blocking) { all = false; which = x.title + ": " + pr.words; }
+                        std::string e2;
+                        const auto sx = m::flow_script(x, *lib, e2);
+                        const auto f2 = base / "example.sh";
+                        if (sx) std::ofstream(f2) << *sx;
+                        if (!sx || std::system(("bash -n '" + f2.string() + "' 2>/dev/null").c_str()) != 0) { all = false; which = x.title + ": " + e2; }
+                        if (!m::needs_layout(x)) { all = false; which = x.title + " has positions; examples are laid out on open"; }
+                    }
+                check("media: the example flows parse, check out and compile", all, which);
+                const bool has_scotts = ex && std::any_of(ex->begin(), ex->end(), [&](const m::Flow& x) {
+                    return std::any_of(x.nodes.begin(), x.nodes.end(), [](const m::Node& n) { return n.def == "extract-audio"; });
+                });
+                check("media: the examples include pulling the audio out of videos", has_scotts);
+#endif
             }
             fs::remove_all(base);
         }

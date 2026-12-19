@@ -137,6 +137,11 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
         edit("Tidy up", model::auto_layout(m_store.flow), {}, true);
     });
     file_row->append(m_tidy);
+    m_examples_button.set_label("Examples");
+    m_examples_button.add_css_class("flat");
+    m_examples_button.set_tooltip_text("Flows that come with Mage, to open and change");
+    m_examples_button.set_visible(false);
+    file_row->append(m_examples_button);
     m_main.append(*file_row);
 
     m_empty.set_xalign(0.0f);
@@ -147,7 +152,8 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
                        "one thing, and passes the result on along the wire. Mage writes the bash as you go.\n"
                        "To work on files one by one, start with <b>Files of a type in a folder</b> and add "
                        "<b>For each file</b>: the boxes after it run once per file, and an <b>If</b> box "
-                       "sends each file down its yes side or its no side.");
+                       "sends each file down its yes side or its no side.\n"
+                       "Or open one from <b>Examples</b> and change it.");
     m_main.append(m_empty);
     // The canvas: tiles in a Fixed, the wires and dots drawn over them (the
     // drawing never takes a click; the Fixed hears the dots in its capture phase).
@@ -857,7 +863,9 @@ void FlowPage::repaint_cards_state() {
         if (c.id == m_selected) c.frame->add_css_class("selected-box");
         else c.frame->remove_css_class("selected-box");
         const std::string line = (n && d) ? model::box_line(*n, *d) : std::string();
-        c.summary->set_markup("<small><tt><span alpha=\"80%\">" + esc(line) + "</span></tt></small>");
+        // Folded, a box of several lines shows its last one: the line that does the work.
+        const std::string last = line.substr(line.rfind('\n') == std::string::npos ? 0 : line.rfind('\n') + 1);
+        c.summary->set_markup("<small><tt><span alpha=\"80%\">" + esc(last) + "</span></tt></small>");
         c.summary->set_visible(!open);
         c.frame->set_tooltip_text(open ? std::string() : line);   // open, the line is inside already
         c.line->set_markup("<small><tt><span alpha=\"75%\">" + esc(line) + "</span></tt></small>");
@@ -1142,9 +1150,32 @@ void FlowPage::load(const std::string& path) {
         }
         return;
     }
-    m_store.flow = std::move(*f);
-    if (model::needs_layout(m_store.flow)) m_store.flow = model::auto_layout(m_store.flow);   // an F2 stack
-    m_saved = m_store.flow;
+    open_flow(std::move(*f), path);
+}
+
+void FlowPage::set_examples(std::vector<model::Flow> examples) {
+    m_examples = std::move(examples);
+    auto pop = Gtk::make_managed<Gtk::Popover>();
+    auto list = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 0);
+    for (std::size_t i = 0; i < m_examples.size(); ++i) {
+        auto b = Gtk::make_managed<Gtk::Button>(m_examples[i].title);
+        b->add_css_class("flat");
+        if (auto* l = dynamic_cast<Gtk::Label*>(b->get_child())) l->set_xalign(0.0f);
+        b->signal_clicked().connect([this, i, pop] {
+            pop->popdown();
+            confirm_discard([this, i] { open_flow(m_examples[i], ""); });
+        });
+        list->append(*b);
+    }
+    pop->set_child(*list);
+    m_examples_button.set_popover(*pop);
+    m_examples_button.set_visible(!m_examples.empty());
+}
+
+void FlowPage::open_flow(model::Flow flow, const std::string& path) {
+    m_store.flow = std::move(flow);
+    if (model::needs_layout(m_store.flow)) m_store.flow = model::auto_layout(m_store.flow);   // an F2 stack, an example
+    m_saved = m_store.flow;   // an example opens clean too; Save asks where
     m_path = path;
     m_selected.clear();
     m_journal.clear();
@@ -1152,7 +1183,8 @@ void FlowPage::load(const std::string& path) {
     m_preview_out.clear();
     m_preview_note.set_visible(false);
     repaint(true);
-    if (auto lg = log::get(log::Area::Io)) lg->info("flow opened: {} ({} boxes)", path, m_store.flow.nodes.size());
+    if (auto lg = log::get(log::Area::Io))
+        lg->info("flow opened: {} ({} boxes)", path.empty() ? m_store.flow.title : path, m_store.flow.nodes.size());
 }
 
 bool FlowPage::save_to(const std::string& path) {
