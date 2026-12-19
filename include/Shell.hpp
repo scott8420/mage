@@ -153,6 +153,7 @@ private:
     void build_inventory_page();                  // category: zone: s002 -- load the catalog, the Inventory page
     void rescan_inventory();                      // category: helper: $PATH + distro -> m_inventory -> the page
     void build_triggers_page();                   // category: zone: s008 -- the Triggers page
+    void on_open_as_flow(const std::string& text, std::size_t at, const std::string& title);   // handler: s017 (F6)
     void on_new_trigger();                        // category: handler: s008 -- a trigger for the open script
     void build_tracks_page();                     // category: zone: s009 -- the Tracks page
     void build_concepts_page();                   // category: zone: s007 -- the Concepts page, mastery

@@ -58,6 +58,9 @@ public:
 
     void set_library(const model::NodeLibrary* lib);   // kept by pointer
     void set_examples(std::vector<model::Flow> examples);   // F5: the Examples menu
+    // F6: a flow made elsewhere (a script's pipeline, a recipe); asks to save
+    // the current one first. `note` shows under the diagram.
+    void open_from(model::Flow f, const std::string& note);
     void set_sandbox(const std::string& dir) { m_sandbox = dir; }
     void refresh_needs();   // after a rescan: Install buttons may go
 

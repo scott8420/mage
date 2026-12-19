@@ -57,6 +57,7 @@ struct NodeDef {
     Join                    join = Join::Pipe;
     std::vector<Param>      params;
     std::string             tmpl;
+    bool                    raw = false;   // F6: a command as written ({{command|raw}}); not offered in the palette
 };
 
 struct NodeLibrary {
@@ -143,6 +144,20 @@ std::optional<std::string> flow_script(const Flow& f, const NodeLibrary& lib, st
 // JSON round-trip (*.mageflow).
 std::string            encode_flow(const Flow& f);
 std::optional<Flow>    parse_flow(const std::string& json, std::string& error);
+
+// F6: a pipeline on the Script page (the one at byte `at`, else the first)
+// as a flow. Each stage that matches a box's template becomes that box with
+// its fields filled; a stage Mage has no box for becomes a "your own command"
+// box holding it as written. A trailing > file / >> file becomes Save / Add
+// to a file.
+struct FlowFromScript {
+    std::optional<Flow> flow;
+    std::string         error;       // why there is no flow, for a person
+    int                 own = 0;     // how many stages became "your own command"
+    std::string         preamble;    // set-up lines before the pipeline (dir=..., set -e): not in the flow
+};
+FlowFromScript flow_from_script(const std::string& script, std::size_t at, const NodeLibrary& lib,
+                                const std::string& title);
 
 // F5: the example flows that ship with Mage (resources/flow/examples.json:
 // { "version": 1, "examples": [ <a .mageflow object>, ... ] }).

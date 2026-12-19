@@ -126,7 +126,7 @@ std::optional<Grimoire> parse_grimoire(const std::string& text, std::string& err
         for (const auto& f : placeholders(r.tmpl, &perr)) {
             if (!pids.contains(f.p.id)) { error = who + ": template uses unknown input \"" + f.p.id + "\""; return std::nullopt; }
             for (const auto& fl : f.p.filters)
-                if (fl != "int" && fl != "sedre" && fl != "sedrep" && fl != "exts") {
+                if (fl != "int" && fl != "sedre" && fl != "sedrep" && fl != "exts" && fl != "raw") {
                     error = who + ": unknown filter \"" + fl + "\"";
                     return std::nullopt;
                 }
@@ -239,7 +239,9 @@ std::optional<std::string> assemble(const Recipe& r, const Values& in, std::stri
             val = "./" + val;
         bool raw = false;   // a filter that writes finished bash (exts)
         for (const auto& fl : f.p.filters) {
-            if (fl == "exts") {
+            if (fl == "raw") {   // F6: a box holding a command as the person wrote it
+                raw = true;
+            } else if (fl == "exts") {
                 // "mp4 mkv" -> \( -iname '*.mp4' -o -iname '*.mkv' \); empty -> nothing.
                 std::vector<std::string> words;
                 std::string w;

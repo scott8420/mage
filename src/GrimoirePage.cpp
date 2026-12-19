@@ -51,7 +51,8 @@ GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, b
       m_preview("shell.grimoire.preview"),
       m_teach_bar("shell.grimoire.teach"),
       m_explain("shell.grimoire.explain"),
-      m_open("shell.grimoire.open", "Open as script") {
+      m_open("shell.grimoire.open", "Open as script"),
+      m_open_flow("shell.grimoire.open_flow", "Open as flow") {
     set_hexpand(true);
     set_vexpand(true);
 
@@ -188,6 +189,11 @@ GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, b
     m_open.signal_clicked().connect([this] {
         if (!m_script.empty() && on_open_script) on_open_script(m_script);
     });
+    m_open_flow.add_css_class("ghost");
+    m_open_flow.set_tooltip_text("Put this pipeline on the Flow page as boxes, to see and change it as a diagram");
+    m_open_flow.signal_clicked().connect([this] {
+        if (!m_script.empty() && on_open_flow) on_open_flow(m_script, m_recipe ? m_recipe->title : std::string());
+    });
     m_keep.add_css_class("ghost");
     m_keep.signal_clicked().connect([this] {
         if (!m_recipe) return;
@@ -197,6 +203,7 @@ GrimoirePage::GrimoirePage(std::string_view name, const model::Inventory* inv, b
     });
     auto actions = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 8);
     actions->append(m_open);
+    actions->append(m_open_flow);
     actions->append(m_keep);
     m_right.append(*actions);
 
@@ -431,6 +438,7 @@ void GrimoirePage::reassemble() {
     m_error.set_text(script ? "" : err);
     m_error.set_visible(!script);
     m_open.set_sensitive(script.has_value());
+    m_open_flow.set_sensitive(script.has_value() && script->find(" | ") != std::string::npos);   // s017: a pipeline
     m_script = script.value_or("");
 
     // Until every input is filled, show the shape anyway: each empty input

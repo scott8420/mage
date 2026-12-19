@@ -1649,6 +1649,7 @@ int main() {
             bool every = true;
             std::string bad;
             for (const auto& d : lib->defs) {
+                if (d.raw) continue;   // its value is bash by design (F6, tested below)
                 m::Values v;
                 for (const auto& p : d.params)
                     v[p.id] = p.kind == m::ParamKind::Number ? "3" : p.kind == m::ParamKind::Bool ? "true" : hostile;
@@ -2149,6 +2150,64 @@ int main() {
                 });
                 check("media: the examples include pulling the audio out of videos", has_scotts);
 #endif
+            }
+
+            // -- F6 (s017): a pipeline on the Script page as a flow ------------------
+            {
+                const auto defs_of = [](const m::Flow& f) {
+                    std::vector<std::string> out;
+                    for (const auto& id : m::walk_order(f)) out.push_back(f.find(id)->def);
+                    return out;
+                };
+                const auto val = [](const m::Flow& f, const std::string& def, const std::string& pid) {
+                    for (const auto& n : f.nodes)
+                        if (n.def == def) { const auto it = n.values.find(pid); return it == n.values.end() ? std::string("?") : it->second; }
+                    return std::string("-");
+                };
+                auto r = m::flow_from_script("#!/bin/bash\nx=1\ncat server.log | grep -i WARN | cut -d, -f1 | sort -rn | uniq -c > out.txt\n", 20, *lib, "From the script");
+                check("from script: every stage a box, fields filled, the > a Save box",
+                      r.flow && r.own == 0 &&
+                          defs_of(*r.flow) == std::vector<std::string>{"read-file", "keep-lines", "cut-fields", "sort-lines", "squash-repeats", "save-file"} &&
+                          val(*r.flow, "read-file", "file") == "server.log" && val(*r.flow, "keep-lines", "pattern") == "WARN" &&
+                          val(*r.flow, "keep-lines", "ignore_case") == "true" && val(*r.flow, "cut-fields", "separator") == "," &&
+                          val(*r.flow, "cut-fields", "fields") == "1" && val(*r.flow, "sort-lines", "numeric") == "true" &&
+                          val(*r.flow, "sort-lines", "reverse") == "true" && val(*r.flow, "squash-repeats", "count") == "true" &&
+                          val(*r.flow, "save-file", "file") == "out.txt",
+                      r.error);
+                std::string e;
+                const auto back = r.flow ? m::flow_script(*r.flow, *lib, e) : std::nullopt;
+                check("from script: and it writes the same pipeline back",
+                      back && back->find("cat -- server.log | grep -i -- WARN | cut -d , -f 1 | sort -n -r | uniq -c > out.txt") != std::string::npos,
+                      back ? *back : e);
+
+                r = m::flow_from_script("sed 's/a\\.b/x y/g' notes.txt | awk '{print $2}' | head -n 3\n", 0, *lib, "t");
+                check("from script: a source Mage has no box for becomes Your own command; sed and awk patterns read back",
+                      r.flow && r.own == 1 && defs_of(*r.flow) == std::vector<std::string>{"own-source", "pick-column", "first-lines"} &&
+                          val(*r.flow, "own-source", "command") == "sed 's/a\\.b/x y/g' notes.txt" && val(*r.flow, "pick-column", "column") == "2" &&
+                          val(*r.flow, "first-lines", "count") == "3",
+                      r.error);
+                r = m::flow_from_script("cat notes.txt | sed 's/a\\.b/x y/g' | grep \"$USER\" | tr a-z A-Z\n", 0, *lib, "t");
+                check("from script: a $variable stays a command as written (a field would make it literal)",
+                      r.flow && defs_of(*r.flow) == std::vector<std::string>{"read-file", "replace-text", "own-filter", "swap-characters"} &&
+                          val(*r.flow, "replace-text", "find") == "a.b" && val(*r.flow, "replace-text", "with") == "x y" &&
+                          val(*r.flow, "own-filter", "command") == "grep \"$USER\"",
+                      r.error);
+                if (r.flow) {
+                    const auto sc = m::flow_script(*r.flow, *lib, e);
+                    check("from script: your own command is written back as it was",
+                          sc && sc->find("| grep \"$USER\" |") != std::string::npos, sc ? *sc : e);
+                }
+                r = m::flow_from_script("cat a.txt | sed 's/[[:punct:]]//g' | sed 's/x/[&]/g' | sed 's/ok//g'\n", 0, *lib, "t");
+                check("from script: a sed that uses regex stays as written; a literal one with an empty replacement is a box",
+                      r.flow && defs_of(*r.flow) == std::vector<std::string>{"read-file", "own-filter", "own-filter", "replace-text"} &&
+                          val(*r.flow, "replace-text", "with").empty(),
+                      r.error);
+                r = m::flow_from_script("echo hi\nls -l\n", 0, *lib, "t");
+                check("from script: no pipeline -> it says so", !r.flow && r.error.find("pipeline") != std::string::npos, r.error);
+                // A recipe's script (what Open as flow on the Recipes page hands over).
+                r = m::flow_from_script("#!/usr/bin/env bash\n# Count\ncat -- 'my file.txt' | wc -l\n", 0, *lib, "Count");
+                check("from script: a quoted file name comes back unquoted in its field",
+                      r.flow && val(*r.flow, "read-file", "file") == "my file.txt" && defs_of(*r.flow).back() == "count-lines", r.error);
             }
             fs::remove_all(base);
         }

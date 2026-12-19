@@ -451,6 +451,30 @@
       "kind": "test", "in": "file", "out": "file",
       "params": [],
       "template": "[[ -n $(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 \"$file\") ]]"
+    },
+    {
+      "id": "own-source",
+      "title": "Your own command",
+      "what": "A command Mage has no box for, as it was written. Mage cannot check its quoting; read it before you run it.",
+      "tool": "",
+      "concept": "commands",
+      "kind": "source", "out": "text", "raw": true,
+      "params": [
+        { "id": "command", "kind": "text", "label": "Command", "help": "Bash, as you would type it." }
+      ],
+      "template": "{{command|raw}}"
+    },
+    {
+      "id": "own-filter",
+      "title": "Your own command",
+      "what": "A command Mage has no box for, as it was written: it takes the lines before it and passes its own on. Mage cannot check its quoting.",
+      "tool": "",
+      "concept": "commands",
+      "kind": "filter", "in": "text", "out": "text", "raw": true,
+      "params": [
+        { "id": "command", "kind": "text", "label": "Command", "help": "Bash, as you would type it." }
+      ],
+      "template": "{{command|raw}}"
     }
   ]
 }

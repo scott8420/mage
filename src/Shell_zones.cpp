@@ -314,6 +314,7 @@ Glib::RefPtr<Gio::Menu> Shell::build_menu() {  // zone: hamburger model
     run->append("Run in folder\u2026", "win.run-folder");
     run->append("Stop", "win.run-stop");
     run->append("Run it on a trigger\u2026", "win.run-trigger");   // s008
+    run->append("Open as flow", "win.open-as-flow");                  // s017
     menu->append_section(run);
 
     // s006: the planner's settings.
@@ -460,6 +461,7 @@ void Shell::build_grimoire_page() {  // zone: the Recipes page
     }
     m_grimoire.on_install = [this](const std::string& tool, const std::string& pkg) { on_install_tool(tool, pkg); };
     m_grimoire.on_open_script = [this](const std::string& text) { on_open_script(text); };
+    m_grimoire.on_open_flow = [this](const std::string& text, const std::string& title) { on_open_as_flow(text, 0, title); };
 
     // s006 -- milestone 5: my recipes (kept plans) first, and the planner.
     const std::filesystem::path data = std::filesystem::path(Glib::get_user_data_dir()) / "mage";

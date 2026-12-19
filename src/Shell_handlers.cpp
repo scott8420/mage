@@ -254,6 +254,29 @@ void Shell::on_open_script(const std::string& text) {  // handler
 
 // s005 -- milestone 4: the run panel's verbs, from the keys and the menu. They
 // bring the Script page forward so the output is in view.
+void Shell::on_open_as_flow(const std::string& text, std::size_t at, const std::string& title) {  // handler
+    if (!m_flow_page) return;
+    auto r = model::flow_from_script(text, at, m_nodes, title);
+    if (!r.flow) {
+        auto dialog = Gtk::AlertDialog::create("This cannot open as a flow");
+        dialog->set_detail(r.error);
+        dialog->set_modal(true);
+        dialog->show(*this);
+        return;
+    }
+    std::string note;
+    if (r.own > 0)
+        note = std::to_string(r.own) + (r.own == 1 ? " command became" : " commands became") +
+               " <b>Your own command</b>: Mage has no box for it (or it uses a $variable or a wildcard a field "
+               "would turn into plain text), so it stays as it was written.";
+    if (r.preamble.find('=') != std::string::npos)
+        note += std::string(note.empty() ? "" : " ") +
+                "The lines the script sets up first (like <tt>name=value</tt>) are not part of the flow: "
+                "a box that uses one of those $variables needs it set another way.";
+    m_stack.set_visible_child("flow");
+    m_flow_page->open_from(std::move(*r.flow), note);
+}
+
 void Shell::on_run(const std::string& what) {  // handler
     if (!m_doc.open || !m_run) return;
     if (what == "stop") { m_run->stop(); return; }

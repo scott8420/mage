@@ -529,7 +529,7 @@ void FlowPage::rebuild_palette() {
         m_palette.append(*hrow);
         m_palette_rows.push_back({"", hrow});
         for (const auto& d : m_lib->defs) {
-            if (d.kind != kind) continue;
+            if (d.kind != kind || d.raw) continue;   // Your own command comes only from a script
             const model::Entry* e = (m_inv && !d.tool.empty()) ? m_inv->find(d.tool) : nullptr;
             const bool missing = e && e->state != model::State::Ready;
             auto row = Gtk::make_managed<Gtk::ListBoxRow>();
@@ -608,6 +608,7 @@ Gtk::Widget* FlowPage::build_tile(const model::Node& n, const model::NodeDef* d)
     card.id = id;
     auto frame = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 4);
     frame->add_css_class("flow-tile");
+    if (d && d->raw) frame->add_css_class("tile-own");   // F6: a command as written, not a box
     frame->add_css_class(!d ? "tile-filter" : d->kind == model::NodeKind::Source ? "tile-source"
                                             : d->kind == model::NodeKind::Sink   ? "tile-sink"
                                             : d->kind == model::NodeKind::Each   ? "tile-loop"
@@ -864,7 +865,11 @@ void FlowPage::repaint_cards_state() {
         else c.frame->remove_css_class("selected-box");
         const std::string line = (n && d) ? model::box_line(*n, *d) : std::string();
         // Folded, a box of several lines shows its last one: the line that does the work.
-        const std::string last = line.substr(line.rfind('\n') == std::string::npos ? 0 : line.rfind('\n') + 1);
+        // (Your own command shows its first line instead: it may be a whole loop.)
+        const bool many = line.find('\n') != std::string::npos;
+        const std::string last = !many ? line
+                                 : (d && d->raw) ? line.substr(0, line.find('\n')) + " \u2026"
+                                                 : line.substr(line.rfind('\n') + 1);
         c.summary->set_markup("<small><tt><span alpha=\"80%\">" + esc(last) + "</span></tt></small>");
         c.summary->set_visible(!open);
         c.frame->set_tooltip_text(open ? std::string() : line);   // open, the line is inside already
@@ -1170,6 +1175,16 @@ void FlowPage::set_examples(std::vector<model::Flow> examples) {
     pop->set_child(*list);
     m_examples_button.set_popover(*pop);
     m_examples_button.set_visible(!m_examples.empty());
+}
+
+void FlowPage::open_from(model::Flow f, const std::string& note) {
+    confirm_discard([this, f = std::move(f), note]() mutable {
+        open_flow(std::move(f), "");
+        if (!note.empty()) {
+            m_preview_note.set_markup(note);
+            m_preview_note.set_visible(true);
+        }
+    });
 }
 
 void FlowPage::open_flow(model::Flow flow, const std::string& path) {

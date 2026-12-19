@@ -36,6 +36,12 @@ void Shell::bind_actions() {  // bindings: actions + recents group
     // s006: the planner's key and model.
     add_action("api-key",     [this] { on_api_key(""); });
     add_action("run-trigger", [this] { on_new_trigger(); });   // s008
+    add_action("open-as-flow", [this] {   // s017: the pipeline under the cursor, as boxes
+        if (!m_doc.open) return;
+        auto buf = m_doc_view.get_buffer();
+        const std::size_t at = buf->get_text(buf->begin(), buf->get_insert()->get_iter(), true).bytes();
+        on_open_as_flow(buf->get_text(true), at, core::doc_display_name(m_doc));
+    });
 
     // Recents: a "recents" action group with a PARAMETERISED open verb --
     // recents.open(<path>) carries each entry's path as its target, so one

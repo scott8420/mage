@@ -1,5 +1,6 @@
 #include "model/Flow.hpp"
 #include "model/Catalog.hpp"
+#include "model/Concept.hpp"
 #include "model/Plan.hpp"
 #include "model/Run.hpp"
 #include "model/Script.hpp"
@@ -9,7 +10,9 @@
 #include <algorithm>
 #include <cctype>
 #include <functional>
+#include <cstring>
 #include <map>
+#include <regex>
 #include <set>
 
 using nlohmann::json;
@@ -147,7 +150,11 @@ std::optional<NodeLibrary> parse_node_library(const std::string& text, const Cat
         else if (join.empty() || join == "pipe") d.join = Join::Pipe;
         else { error = who + ": join must be pipe or redirect"; return std::nullopt; }
         if (d.join == Join::Redirect && d.kind != NodeKind::Sink) { error = who + ": only a sink joins by redirect"; return std::nullopt; }
-        const bool builtin_ok = d.kind == NodeKind::Each || d.kind == NodeKind::Step || d.kind == NodeKind::Test;
+        d.raw = nj.value("raw", false);
+        if (d.raw && (d.kind == NodeKind::Sink || d.out != WireKind::Text || (d.in && d.in != WireKind::Text))) {
+            error = who + ": a raw box is a text source or a text filter"; return std::nullopt;
+        }
+        const bool builtin_ok = d.raw || d.kind == NodeKind::Each || d.kind == NodeKind::Step || d.kind == NodeKind::Test;
         if (d.tool.empty() && d.join != Join::Redirect && !builtin_ok) { error = who + " names no tool"; return std::nullopt; }
         if (!d.tool.empty() && cat && !cat->tool(d.tool)) {
             error = who + ": tool \"" + d.tool + "\" is not in the catalog";
@@ -821,7 +828,7 @@ Flow make_room(const Flow& f, const std::string& id, double dx) {
 std::vector<const NodeDef*> fits_after(const NodeLibrary& lib, std::optional<WireKind> kind) {
     std::vector<const NodeDef*> out;
     for (const auto& d : lib.defs)
-        if (d.in == kind) out.push_back(&d);
+        if (d.in == kind && !d.raw) out.push_back(&d);
     return out;
 }
 
@@ -864,6 +871,340 @@ Flow auto_layout(const Flow& f) {
             lx += kTileStep;
         }
     return g;
+}
+
+// ── F6: a pipeline as a flow ────────────────────────────────────────────────
+
+namespace {
+
+struct Word { std::string text; bool special = false; };
+
+// Shell words, unquoted. Null when the text has more than words (; & | < > ( )
+// or a backtick) or a quote is not closed. `special`: the word had an
+// unquoted $ * ? [ { ~ or a quoted $ / backtick -- bash would change it.
+std::optional<std::vector<Word>> shell_words(const std::string& s) {
+    std::vector<Word> out;
+    Word cur;
+    bool in_word = false;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const char c = s[i];
+        if (c == ' ' || c == '\t' || c == '\n') {
+            if (in_word) { out.push_back(cur); cur = {}; in_word = false; }
+            continue;
+        }
+        in_word = true;
+        if (c == '\'') {
+            const auto e = s.find('\'', i + 1);
+            if (e == std::string::npos) return std::nullopt;
+            cur.text += s.substr(i + 1, e - i - 1);
+            i = e;
+            continue;
+        }
+        if (c == '"') {
+            std::size_t j = i + 1;
+            for (; j < s.size() && s[j] != '"'; ++j) {
+                if (s[j] == '\\' && j + 1 < s.size() && std::strchr("\\\"$`", s[j + 1])) { cur.text += s[++j]; continue; }
+                if (s[j] == '$' || s[j] == '`') cur.special = true;
+                cur.text += s[j];
+            }
+            if (j >= s.size()) return std::nullopt;
+            i = j;
+            continue;
+        }
+        if (c == '\\') { if (i + 1 < s.size()) cur.text += s[++i]; continue; }
+        if (std::strchr(";&|<>()`", c)) return std::nullopt;
+        if (std::strchr("$*?[{~", c)) cur.special = true;
+        cur.text += c;
+    }
+    if (in_word) out.push_back(cur);
+    return out;
+}
+
+struct Slot { std::string id; std::vector<std::string> filters; };
+struct Item {
+    std::vector<std::string> pats;     // words, with \x01N\x02 where slot N goes
+    bool        optional = false;
+    std::string cond;                  // the {{id?TEXT}} this item is
+    bool        cond_bool = false;     // its input is a check box
+    bool        cond_value = false;    // TEXT holds the input ($)
+};
+
+bool pure_slot(const std::string& p) { return p.size() >= 3 && p.front() == '\x01' && p.back() == '\x02' && p.find('\x01', 1) == std::string::npos; }
+bool has_slot(const std::string& p) { return p.find('\x01') != std::string::npos; }
+
+// A def's template as items, or nullopt when it cannot be matched word by word.
+std::optional<std::pair<std::vector<Item>, std::vector<Slot>>> template_items(const NodeDef& d) {
+    std::vector<Slot> slots;
+    std::vector<Item> items;
+    std::string t;
+    struct Cond { std::string id, text; };
+    std::map<std::size_t, Cond> conds;   // slot -> its {{id?TEXT}}
+    std::size_t at = 0;
+    while (true) {
+        const auto open = d.tmpl.find("{{", at);
+        if (open == std::string::npos) { t += d.tmpl.substr(at); break; }
+        const auto close = d.tmpl.find("}}", open);
+        if (close == std::string::npos) return std::nullopt;
+        t += d.tmpl.substr(at, open - at);
+        const std::string inner = d.tmpl.substr(open + 2, close - open - 2);
+        const std::size_t k = slots.size();
+        if (const auto q = inner.find('?'); q != std::string::npos) {
+            conds[k] = {inner.substr(0, q), inner.substr(q + 1)};
+            slots.push_back({inner.substr(0, q), {}});
+        } else {
+            Slot sl;
+            std::size_t b = 0;
+            for (std::size_t e = 0; e <= inner.size(); ++e)
+                if (e == inner.size() || inner[e] == '|') {
+                    (sl.id.empty() ? sl.id : sl.filters.emplace_back()) = inner.substr(b, e - b);
+                    b = e + 1;
+                }
+            for (const auto& fl : sl.filters)
+                if (fl == "exts" || fl == "raw") return std::nullopt;
+            slots.push_back(sl);
+        }
+        t += "\x01" + std::to_string(k) + "\x02";
+        at = close + 2;
+    }
+    const auto words = shell_words(t);
+    if (!words) return std::nullopt;
+    for (const auto& w : *words) {
+        if (pure_slot(w.text)) {
+            const std::size_t k = std::stoul(w.text.substr(1, w.text.size() - 2));
+            if (const auto c = conds.find(k); c != conds.end()) {
+                Item it;
+                it.optional = true;
+                it.cond = c->second.id;
+                const Param* p = nullptr;
+                for (const auto& q : d.params) if (q.id == it.cond) p = &q;
+                it.cond_bool = p && p->kind == ParamKind::Bool;
+                const auto tw = shell_words(c->second.text);
+                if (!tw) return std::nullopt;
+                for (const auto& x : *tw) {
+                    std::string pat;
+                    for (const char ch : x.text) {
+                        if (ch == '$') {
+                            const std::size_t v = slots.size();
+                            slots.push_back({it.cond, {}});
+                            pat += "\x01" + std::to_string(v) + "\x02";
+                            it.cond_value = true;
+                        } else pat += ch;
+                    }
+                    it.pats.push_back(pat);
+                }
+                items.push_back(std::move(it));
+                continue;
+            }
+        } else if (w.text.find('\x01') != std::string::npos) {
+            for (const auto& [k, c] : conds)
+                if (w.text.find("\x01" + std::to_string(k) + "\x02") != std::string::npos) return std::nullopt;
+        }
+        Item it;
+        it.pats.push_back(w.text);
+        it.optional = w.text == "--";   // people often leave the -- out
+        items.push_back(std::move(it));
+    }
+    return std::make_pair(std::move(items), std::move(slots));
+}
+
+std::string regex_escape(const std::string& s) {
+    std::string o;
+    for (const char c : s) {
+        if (std::strchr(".^$|()[]{}*+?\\", c)) o += '\\';
+        o += c;
+    }
+    return o;
+}
+
+bool match_word(const std::string& pat, const Word& w, const std::vector<Slot>& slots, Values& v) {
+    if (!has_slot(pat)) return !w.special && pat == w.text;
+    if (w.special) return false;   // a $var or a glob would become literal text in a field
+    std::string re;
+    std::vector<std::size_t> order;
+    for (std::size_t i = 0; i < pat.size();) {
+        if (pat[i] == '\x01') {
+            const auto e = pat.find('\x02', i);
+            const std::size_t k = std::stoul(pat.substr(i + 1, e - i - 1));
+            const auto& fl = slots[k].filters;
+            re += std::find(fl.begin(), fl.end(), "int") != fl.end() ? "([0-9]+)" : "([\\s\\S]*?)";
+            order.push_back(k);
+            i = e + 1;
+        } else {
+            re += regex_escape(std::string(1, pat[i]));
+            ++i;
+        }
+    }
+    std::smatch m;
+    if (!std::regex_match(w.text, m, std::regex(re))) return false;
+    for (std::size_t g = 0; g < order.size(); ++g) {
+        const Slot& sl = slots[order[g]];
+        std::string val = m[static_cast<int>(g + 1)].str();
+        const bool re = std::find(sl.filters.begin(), sl.filters.end(), "sedre") != sl.filters.end();
+        const bool rep = std::find(sl.filters.begin(), sl.filters.end(), "sedrep") != sl.filters.end();
+        if (re || rep) {
+            // The field is literal text: a sed pattern that uses regex (an
+            // unescaped . [ * ^ $, or & in a replacement) is not, so no match.
+            const std::string_view special = re ? ".[]*^$/" : "&/";
+            std::string u;
+            for (std::size_t i = 0; i < val.size(); ++i) {
+                if (val[i] == '\\' && i + 1 < val.size()) { u += val[++i]; continue; }
+                if (special.find(val[i]) != std::string_view::npos) return false;
+                u += val[i];
+            }
+            val = u;
+        }
+        if (val.empty() && !rep) return false;
+        if (const auto it = v.find(sl.id); it != v.end() && it->second != val) return false;
+        v[sl.id] = val;
+    }
+    return true;
+}
+
+bool match_items(const std::vector<Item>& items, std::size_t i, const std::vector<Word>& words, std::size_t j,
+                 const std::vector<Slot>& slots, Values& v) {
+    if (i == items.size()) return j == words.size();
+    const Item& it = items[i];
+    if (j + it.pats.size() <= words.size()) {
+        Values v2 = v;
+        bool ok = true;
+        for (std::size_t k = 0; ok && k < it.pats.size(); ++k) ok = match_word(it.pats[k], words[j + k], slots, v2);
+        if (ok && !it.cond.empty() && !it.cond_value) v2[it.cond] = "true";
+        if (ok && match_items(items, i + 1, words, j + it.pats.size(), slots, v2)) { v = v2; return true; }
+    }
+    // -d, for -d ,  (a short flag with its value stuck on)
+    if (it.pats.size() == 1 && !has_slot(it.pats[0]) && it.pats[0].size() == 2 && it.pats[0][0] == '-' &&
+        i + 1 < items.size() && items[i + 1].pats.size() == 1 && pure_slot(items[i + 1].pats[0]) && j < words.size() &&
+        words[j].text.size() > 2 && words[j].text.rfind(it.pats[0], 0) == 0) {
+        std::vector<Word> w2(words.begin(), words.end());
+        const Word rest{words[j].text.substr(2), words[j].special};
+        w2[j].text = it.pats[0];
+        w2[j].special = false;
+        w2.insert(w2.begin() + static_cast<std::ptrdiff_t>(j) + 1, rest);
+        Values v2 = v;
+        if (match_items(items, i, w2, j, slots, v2)) { v = v2; return true; }
+    }
+    if (it.optional) {
+        Values v2 = v;
+        if (!it.cond.empty()) v2[it.cond] = it.cond_bool ? "false" : "";
+        if (match_items(items, i + 1, words, j, slots, v2)) { v = v2; return true; }
+    }
+    return false;
+}
+
+// -rn -> -r -n (only letters; only when the plain words do not match).
+std::vector<Word> split_flags(const std::vector<Word>& ws) {
+    std::vector<Word> out;
+    for (const auto& w : ws) {
+        const bool letters = w.text.size() > 2 && w.text[0] == '-' && w.text[1] != '-' && !w.special &&
+                             std::all_of(w.text.begin() + 1, w.text.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)); });
+        if (!letters) { out.push_back(w); continue; }
+        for (std::size_t i = 1; i < w.text.size(); ++i) out.push_back({std::string("-") + w.text[i], false});
+    }
+    return out;
+}
+
+// The box for one stage: (def id, its values), or a "your own command" box.
+std::pair<std::string, Values> box_for(const std::string& stage, bool first, const NodeLibrary& lib, bool& own) {
+    own = false;
+    if (const auto words = shell_words(stage)) {
+        for (const auto& ws : {*words, split_flags(*words)})
+            for (const auto& d : lib.defs) {
+                if (d.raw || d.out != WireKind::Text) continue;
+                if (first ? d.kind != NodeKind::Source : (d.kind != NodeKind::Filter || d.in != WireKind::Text)) continue;
+                const auto ti = template_items(d);
+                if (!ti) continue;
+                // Flags may come in any order (sort -r -n): put runs of short
+                // flags in the order the template has them.
+                std::vector<std::string> order;
+                for (const auto& it : ti->first)
+                    for (const auto& pt : it.pats)
+                        if (pt.size() == 2 && pt[0] == '-') order.push_back(pt);
+                auto rank = [&](const Word& w) {
+                    const auto f = std::find(order.begin(), order.end(), w.text);
+                    return f == order.end() ? -1 : static_cast<int>(f - order.begin());
+                };
+                std::vector<Word> wo = ws;
+                for (std::size_t a = 0; a < wo.size();) {
+                    std::size_t b = a;
+                    while (b < wo.size() && rank(wo[b]) >= 0) ++b;
+                    if (b > a + 1)
+                        std::stable_sort(wo.begin() + static_cast<std::ptrdiff_t>(a), wo.begin() + static_cast<std::ptrdiff_t>(b),
+                                         [&](const Word& x, const Word& y) { return rank(x) < rank(y); });
+                    a = b > a ? b : a + 1;
+                }
+                Values v;
+                if (match_items(ti->first, 0, wo, 0, ti->second, v)) {
+                    for (const auto& p : d.params)
+                        if (!v.contains(p.id)) v[p.id] = p.kind == ParamKind::Bool ? "false" : p.def;
+                    return {d.id, v};
+                }
+            }
+    }
+    own = true;
+    return {first ? "own-source" : "own-filter", {{"command", stage}}};
+}
+
+std::string trimmed(std::string s) {
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    std::size_t b = 0;
+    while (b < s.size() && std::isspace(static_cast<unsigned char>(s[b]))) ++b;
+    return s.substr(b);
+}
+
+}  // namespace
+
+FlowFromScript flow_from_script(const std::string& script, std::size_t at, const NodeLibrary& lib,
+                                const std::string& title) {
+    FlowFromScript res;
+    const LexParser lp;
+    const auto runs = lp.parse(script);
+    const auto ps = pipelines(script, runs);
+    const Pipeline* p = pipeline_at(ps, at);
+    if (!p) {
+        res.error = "There is no pipeline here to open as a flow: a flow is commands joined by | (like cat file | grep x).";
+        return res;
+    }
+    res.preamble = pipe_preamble(script, runs, *p);
+    std::vector<std::string> stages;
+    for (const auto& sp : p->stages) stages.push_back(trimmed(script.substr(sp.begin, sp.end - sp.begin)));
+
+    // A last stage ending in > file or >> file: that is a Save box.
+    std::string sink, target;
+    {
+        std::string& last = stages.back();
+        bool sq = false, dq = false;
+        std::size_t gt = std::string::npos;
+        for (std::size_t i = 0; i < last.size(); ++i) {
+            const char c = last[i];
+            if (c == '\\' && !sq) { ++i; continue; }
+            if (c == '\'' && !dq) sq = !sq;
+            else if (c == '"' && !sq) dq = !dq;
+            else if (c == '>' && !sq && !dq) { gt = i; break; }
+        }
+        if (gt != std::string::npos && gt > 0 && !std::isdigit(static_cast<unsigned char>(last[gt - 1]))) {
+            const bool append = gt + 1 < last.size() && last[gt + 1] == '>';
+            const std::string rest = trimmed(last.substr(gt + (append ? 2 : 1)));
+            const auto w = shell_words(rest);
+            if (w && w->size() == 1 && !(*w)[0].special && rest.find('&') == std::string::npos) {
+                sink = append ? "append-file" : "save-file";
+                target = (*w)[0].text;
+                last = trimmed(last.substr(0, gt));
+            }
+        }
+    }
+    std::vector<std::pair<std::string, Values>> boxes;
+    for (std::size_t i = 0; i < stages.size(); ++i) {
+        bool own = false;
+        boxes.push_back(box_for(stages[i], i == 0, lib, own));
+        if (own) ++res.own;
+    }
+    if (!sink.empty() && lib.find(sink)) boxes.push_back({sink, {{"file", target}}});
+    for (const auto& [def, v] : boxes)
+        if (!lib.find(def)) { res.error = "Mage's boxes are missing \"" + def + "\"."; return res; }
+    Flow f = make_chain(lib, title, boxes);
+    if (needs_layout(f)) f = auto_layout(f);
+    res.flow = std::move(f);
+    return res;
 }
 
 }  // namespace mage::model

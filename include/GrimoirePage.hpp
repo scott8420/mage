@@ -40,6 +40,7 @@ public:
 
     std::function<void(const std::string& tool, const std::string& package)> on_install;
     std::function<void(const std::string& script)> on_open_script;
+    std::function<void(const std::string& script, const std::string& title)> on_open_flow;   // s017 (F6)
 
     // s006 -- milestone 5: "Describe it". The Shell asks Claude and adds the
     // planned recipe to the grimoire (category "planned"); Keep makes it one
@@ -114,6 +115,7 @@ private:
     Gtk::Label*             m_explain_head = nullptr;
     widgets::Label          m_explain;
     widgets::Button         m_open;
+    widgets::Button         m_open_flow;   // s017: the recipe's pipeline as a flow
     std::unique_ptr<ScriptView> m_colour;
 };
 

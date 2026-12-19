@@ -276,5 +276,6 @@ window.look .flow-box.selected-box { border-color: alpha(currentColor, 0.55); }
 .flow-tile.tile-filter .tile-head { background-color: rgba(80, 170, 110, 0.85); }
 .flow-tile.tile-loop .tile-head { background-color: rgba(150, 105, 220, 0.85); }
 .flow-tile.tile-test .tile-head { background-color: rgba(225, 145, 55, 0.85); }
+.flow-tile.tile-own .tile-head { background-color: rgba(120, 130, 140, 0.9); }
 .flow-tile.selected-box { border-color: rgba(255,255,255,0.75); }
 .flow-canvas { background-image: radial-gradient(circle, rgba(255,255,255,0.10) 1px, transparent 1.5px); background-size: 24px 24px; }
