@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <csignal>
 #include <filesystem>
 #include <fcntl.h>
 #include <fnmatch.h>
@@ -37,6 +38,24 @@
 #include <thread>
 #include <unistd.h>
 #include <vector>
+#include <memory>
+#include <mutex>
+
+#ifdef MT_HAVE_LIBAV
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavfilter/avfilter.h>
+#include <libavfilter/buffersink.h>
+#include <libavfilter/buffersrc.h>
+#include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/opt.h>
+#include <libavutil/pixdesc.h>
+}
+#endif
+#ifdef MT_HAVE_MAGICK
+#include <Magick++.h>
+#endif
 
 namespace mt {
 
@@ -73,27 +92,31 @@ inline std::string lower(std::string s) {
 }
 
 // ── the process back end ────────────────────────────────────────────────────
-// bash -c LINE, with $file set to `file`, `input` written to its stdin (when
-// given) and its stdout captured (when `capture`) or left on the screen.
-// Returns the exit status; `out` gets the lines it printed.
-inline int run_shell(const std::string& line, const Lines* input, const std::string& file, bool capture, Lines* out) {
+// Run a program (argv[0] looked up on $PATH, no shell), `input` written to
+// its stdin (when given; /dev/null otherwise) and its stdout captured (when
+// `capture`) or left on the screen. Returns the exit status; `out` gets the
+// lines it printed.
+inline int run_argv(const std::vector<std::string>& args, const Lines* input, bool capture, Lines* out) {
+    std::signal(SIGPIPE, SIG_IGN);   // a program that stops reading early (head) must not stop this one
     std::cout.flush();
     int in_pipe[2] = {-1, -1}, out_pipe[2] = {-1, -1};
-    if (input && ::pipe(in_pipe) != 0) { fail("bash", std::strerror(errno)); return 127; }
-    if (capture && ::pipe(out_pipe) != 0) { fail("bash", std::strerror(errno)); return 127; }
-    const std::string script = "file=$1\n" + line;
+    if (input && ::pipe(in_pipe) != 0) { fail(args[0], std::strerror(errno)); return 127; }
+    if (capture && ::pipe(out_pipe) != 0) { fail(args[0], std::strerror(errno)); return 127; }
+    std::vector<char*> argv;
+    for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
     const pid_t pid = ::fork();
-    if (pid < 0) { fail("bash", std::strerror(errno)); return 127; }
+    if (pid < 0) { fail(args[0], std::strerror(errno)); return 127; }
     if (pid == 0) {
+        std::signal(SIGPIPE, SIG_DFL);   // the program itself gets the usual SIGPIPE
         if (input) { ::dup2(in_pipe[0], 0); ::close(in_pipe[0]); ::close(in_pipe[1]); }
         else {
             const int null = ::open("/dev/null", O_RDONLY);   // a box with no input reads nothing
             if (null >= 0) { ::dup2(null, 0); ::close(null); }
         }
         if (capture) { ::dup2(out_pipe[1], 1); ::close(out_pipe[0]); ::close(out_pipe[1]); }
-        const char* argv[] = {"bash", "-c", script.c_str(), "mage-tool", file.c_str(), nullptr};
-        ::execvp("bash", const_cast<char* const*>(argv));
-        std::perror("bash");
+        ::execvp(argv[0], argv.data());
+        std::fprintf(stderr, "%s: %s\n", argv[0], std::strerror(errno));
         ::_exit(127);
     }
     std::thread writer;
@@ -124,6 +147,20 @@ inline int run_shell(const std::string& line, const Lines* input, const std::str
     int ws = 0;
     while (::waitpid(pid, &ws, 0) < 0 && errno == EINTR) {}
     return WIFEXITED(ws) ? WEXITSTATUS(ws) : 128 + WTERMSIG(ws);
+}
+
+// bash -c LINE, with $file set to `file`: a box run by the real program.
+inline int run_shell(const std::string& line, const Lines* input, const std::string& file, bool capture, Lines* out) {
+    return run_argv({"bash", "-c", "file=$1\n" + line, "mage-tool", file}, input, capture, out);
+}
+
+// Is `name` a program on $PATH?
+inline bool have_program(const std::string& name) {
+    const char* path = std::getenv("PATH");
+    std::stringstream dirs(path ? path : "/usr/bin:/bin");
+    for (std::string d; std::getline(dirs, d, ':');)
+        if (!d.empty() && ::access((d + "/" + name).c_str(), X_OK) == 0) return true;
+    return false;
 }
 
 // ── sources ─────────────────────────────────────────────────────────────────
@@ -447,6 +484,561 @@ inline bool bigger_than(const std::string& file, long megabytes) {
 inline bool already_in(const std::string& file, const std::string& folder) {
     std::error_code ec;
     return fs::exists(fs::path(folder) / base_name(file), ec);
+}
+
+// ── media boxes: libav and Magick++ when the build found them ───────────────
+// Built with libav (CMake defines MT_HAVE_LIBAV), the media boxes read and
+// write audio and video through FFmpeg's libraries; without it they run the
+// ffmpeg and ffprobe programs, the same commands as the flow's script. The
+// same for the picture boxes and Magick++ (MT_HAVE_MAGICK) / magick.
+
+inline std::string stem_of(const std::string& file) {
+    const std::string b = base_name(file);
+    const auto dot = b.rfind('.');
+    return dot == std::string::npos || dot == 0 ? b : b.substr(0, dot);
+}
+
+// mkdir -p, and ffmpeg's -n: never over a file that is already there.
+inline bool ready_to_write(const std::string& folder, const std::string& out) {
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (ec) { fail("mkdir", folder + ": " + ec.message()); return false; }
+    if (fs::exists(out, ec)) {
+        std::cerr << "File '" << out << "' already exists. Exiting.\n";
+        status = 1;
+        return false;
+    }
+    return true;
+}
+
+// "00:01:30", "1:30", "90" or "90.5" -> seconds
+inline double seconds_of(const std::string& t) {
+    double total = 0;
+    std::stringstream ss(t);
+    for (std::string part; std::getline(ss, part, ':');) total = total * 60 + std::atof(part.c_str());
+    return total;
+}
+
+// The ending ffmpeg's stream copy wants for an audio codec (extract-audio's case).
+inline std::string audio_ending(const std::string& codec) {
+    if (codec == "aac") return "m4a";
+    if (codec == "mp3" || codec == "opus" || codec == "flac") return codec;
+    if (codec == "vorbis") return "ogg";
+    return "mka";
+}
+
+#ifdef MT_HAVE_LIBAV
+
+inline std::string av_words(int e) {
+    char buf[AV_ERROR_MAX_STRING_SIZE] = {};
+    av_strerror(e, buf, sizeof buf);
+    return buf;
+}
+
+// An opened input; closed when it goes.
+struct MediaIn {
+    AVFormatContext* fmt = nullptr;
+    explicit MediaIn(const std::string& file) {
+        av_log_set_level(AV_LOG_ERROR);
+        int e = avformat_open_input(&fmt, file.c_str(), nullptr, nullptr);
+        if (e < 0) { fail("ffmpeg", file + ": " + av_words(e)); fmt = nullptr; return; }
+        if ((e = avformat_find_stream_info(fmt, nullptr)) < 0) {
+            fail("ffmpeg", file + ": " + av_words(e));
+            avformat_close_input(&fmt);
+        }
+    }
+    ~MediaIn() { if (fmt) avformat_close_input(&fmt); }
+    MediaIn(const MediaIn&) = delete;
+    MediaIn& operator=(const MediaIn&) = delete;
+    explicit operator bool() const { return fmt != nullptr; }
+    int best(AVMediaType t) const { return av_find_best_stream(fmt, t, -1, -1, nullptr, 0); }
+};
+
+// An output file being written; freed (and closed) when it goes.
+struct MediaOut {
+    AVFormatContext* fmt = nullptr;
+    bool header = false;
+    std::string path;
+    explicit MediaOut(const std::string& p) : path(p) {
+        const int e = avformat_alloc_output_context2(&fmt, nullptr, nullptr, p.c_str());
+        if (e < 0 || !fmt) { fail("ffmpeg", p + ": no kind of file has that ending"); fmt = nullptr; }
+    }
+    bool open() {
+        if (!(fmt->oformat->flags & AVFMT_NOFILE)) {
+            const int e = avio_open(&fmt->pb, path.c_str(), AVIO_FLAG_WRITE);
+            if (e < 0) { fail("ffmpeg", path + ": " + av_words(e)); return false; }
+        }
+        const int e = avformat_write_header(fmt, nullptr);
+        if (e < 0) { fail("ffmpeg", path + ": " + av_words(e)); return false; }
+        header = true;
+        return true;
+    }
+    ~MediaOut() {
+        if (!fmt) return;
+        if (header) av_write_trailer(fmt);
+        if (!(fmt->oformat->flags & AVFMT_NOFILE) && fmt->pb) avio_closep(&fmt->pb);
+        avformat_free_context(fmt);
+    }
+    MediaOut(const MediaOut&) = delete;
+    MediaOut& operator=(const MediaOut&) = delete;
+};
+
+// Copy streams as they are (ffmpeg -c copy), from `start` seconds for
+// `length` seconds (0: to the end), shifted so the copy starts at 0.
+inline bool remux(const std::string& in_path, const std::string& out_path, std::vector<int> keep,
+                  double start = 0, double length = 0) {
+    MediaIn in(in_path);
+    if (!in) return false;
+    MediaOut out(out_path);
+    if (!out.fmt) return false;
+    std::vector<int> map(in.fmt->nb_streams, -1);
+    for (const int i : keep) {
+        if (i < 0) continue;
+        AVStream* s = avformat_new_stream(out.fmt, nullptr);
+        avcodec_parameters_copy(s->codecpar, in.fmt->streams[i]->codecpar);
+        s->codecpar->codec_tag = 0;
+        map[static_cast<std::size_t>(i)] = s->index;
+    }
+    if (!out.open()) return false;
+    if (start > 0) {
+        const auto ts = static_cast<int64_t>(start * AV_TIME_BASE);
+        avformat_seek_file(in.fmt, -1, INT64_MIN, ts, ts, 0);   // back to the key frame before it, like ffmpeg -ss
+    }
+    AVPacket* pkt = av_packet_alloc();
+    std::set<int> done;
+    while (av_read_frame(in.fmt, pkt) >= 0) {
+        const int si = pkt->stream_index;
+        const int os_index = map[static_cast<std::size_t>(si)];
+        if (os_index < 0 || done.count(si)) { av_packet_unref(pkt); continue; }
+        AVStream* is = in.fmt->streams[si];
+        AVStream* os = out.fmt->streams[os_index];
+        if (length > 0 && pkt->pts != AV_NOPTS_VALUE && pkt->pts * av_q2d(is->time_base) >= start + length) {
+            done.insert(si);
+            av_packet_unref(pkt);
+            if (done.size() == static_cast<std::size_t>(out.fmt->nb_streams)) break;
+            continue;
+        }
+        if (start > 0) {
+            const int64_t off = av_rescale_q(static_cast<int64_t>(start * AV_TIME_BASE), AV_TIME_BASE_Q, is->time_base);
+            if (pkt->pts != AV_NOPTS_VALUE) pkt->pts -= off;
+            if (pkt->dts != AV_NOPTS_VALUE) pkt->dts -= off;
+        }
+        av_packet_rescale_ts(pkt, is->time_base, os->time_base);
+        pkt->stream_index = os_index;
+        pkt->pos = -1;
+        const int e = av_interleaved_write_frame(out.fmt, pkt);
+        if (e < 0) { fail("ffmpeg", out_path + ": " + av_words(e)); break; }
+    }
+    av_packet_free(&pkt);
+    return true;
+}
+
+// One stream being decoded, filtered and encoded (or copied).
+struct Lane {
+    int in_index = -1;
+    bool copy = false;
+    AVCodecContext* dec = nullptr;
+    AVCodecContext* enc = nullptr;
+    AVFilterGraph* graph = nullptr;
+    AVFilterContext* src = nullptr;
+    AVFilterContext* sink = nullptr;
+    int out_index = -1;
+    ~Lane() {
+        avcodec_free_context(&dec);
+        avcodec_free_context(&enc);
+        avfilter_graph_free(&graph);
+    }
+};
+
+// What an encoder can take: its list, or empty when it takes anything.
+template <class T>
+inline std::vector<T> supported(const AVCodecContext* ctx, const AVCodec* codec, int which, T end) {
+    std::vector<T> out;
+#if LIBAVCODEC_VERSION_INT >= AV_VERSION_INT(61, 13, 100)
+    const void* list = nullptr;
+    int n = 0;
+    if (avcodec_get_supported_config(ctx, codec, static_cast<AVCodecConfig>(which), 0, &list, &n) >= 0 && list)
+        for (int i = 0; i < n; ++i) out.push_back(static_cast<const T*>(list)[i]);
+    (void)end;
+#else
+    (void)ctx;
+    const T* list = nullptr;
+    if (which == 0) list = reinterpret_cast<const T*>(codec->pix_fmts);
+    else if (which == 2) list = reinterpret_cast<const T*>(codec->supported_samplerates);
+    else if (which == 3) list = reinterpret_cast<const T*>(codec->sample_fmts);
+    if (list) for (; !(list[0] == end); ++list) out.push_back(*list);
+#endif
+    return out;
+}
+
+inline bool build_graph(Lane& l, const std::string& src_name, const std::string& src_args, const std::string& sink_name,
+                        const std::string& spec) {
+    l.graph = avfilter_graph_alloc();
+    if (avfilter_graph_create_filter(&l.src, avfilter_get_by_name(src_name.c_str()), "in", src_args.c_str(), nullptr, l.graph) < 0 ||
+        avfilter_graph_create_filter(&l.sink, avfilter_get_by_name(sink_name.c_str()), "out", nullptr, nullptr, l.graph) < 0)
+        return false;
+    AVFilterInOut* outputs = avfilter_inout_alloc();
+    AVFilterInOut* inputs = avfilter_inout_alloc();
+    outputs->name = av_strdup("in");
+    outputs->filter_ctx = l.src;
+    inputs->name = av_strdup("out");
+    inputs->filter_ctx = l.sink;
+    int e = avfilter_graph_parse_ptr(l.graph, spec.c_str(), &inputs, &outputs, nullptr);
+    avfilter_inout_free(&inputs);
+    avfilter_inout_free(&outputs);
+    if (e >= 0) e = avfilter_graph_config(l.graph, nullptr);
+    if (e < 0) fail("ffmpeg", "filter " + spec + ": " + av_words(e));
+    return e >= 0;
+}
+
+inline bool open_decoder(Lane& l, AVFormatContext* in) {
+    AVStream* s = in->streams[l.in_index];
+    const AVCodec* c = avcodec_find_decoder(s->codecpar->codec_id);
+    if (!c) { fail("ffmpeg", std::string("no decoder for ") + avcodec_get_name(s->codecpar->codec_id)); return false; }
+    l.dec = avcodec_alloc_context3(c);
+    avcodec_parameters_to_context(l.dec, s->codecpar);
+    l.dec->pkt_timebase = s->time_base;
+    if (l.dec->codec_type == AVMEDIA_TYPE_VIDEO) l.dec->framerate = av_guess_frame_rate(in, s, nullptr);
+    return avcodec_open2(l.dec, c, nullptr) >= 0;
+}
+
+// Re-encode `in_path` into `out_path` (the kind of file by its ending, the
+// encoders its defaults, like ffmpeg -i in out). `vf`: the video filter
+// ("" = no video, like -vn). `audio`: 0 none, 1 re-encode, 2 copy (-c:a copy).
+inline void transcode(const std::string& in_path, const std::string& out_path, const std::string& vf, int audio) {
+    MediaIn in(in_path);
+    if (!in) return;
+    MediaOut out(out_path);
+    if (!out.fmt) return;
+    std::vector<std::unique_ptr<Lane>> lanes;
+    const auto add = [&](AVMediaType type) -> Lane* {
+        const int i = in.best(type);
+        if (i < 0) return nullptr;
+        lanes.push_back(std::make_unique<Lane>());
+        lanes.back()->in_index = i;
+        return lanes.back().get();
+    };
+    if (Lane* v = vf.empty() ? nullptr : add(AVMEDIA_TYPE_VIDEO)) {
+        if (!open_decoder(*v, in.fmt)) return;
+        const AVCodecID id = av_guess_codec(out.fmt->oformat, nullptr, out_path.c_str(), nullptr, AVMEDIA_TYPE_VIDEO);
+        const AVCodec* c = avcodec_find_encoder(id);
+        if (!c) { fail("ffmpeg", std::string("no video encoder for ") + avcodec_get_name(id) + " here"); return; }
+        v->enc = avcodec_alloc_context3(c);
+        const auto fmts = supported<AVPixelFormat>(v->enc, c, 0, AV_PIX_FMT_NONE);
+        AVPixelFormat pf = v->dec->pix_fmt;
+        if (!fmts.empty() && std::find(fmts.begin(), fmts.end(), pf) == fmts.end()) pf = fmts.front();
+        AVStream* s = in.fmt->streams[v->in_index];
+        const AVRational fr = v->dec->framerate.num ? v->dec->framerate : AVRational{25, 1};
+        const std::string args = "video_size=" + std::to_string(v->dec->width) + "x" + std::to_string(v->dec->height) +
+                                 ":pix_fmt=" + std::to_string(v->dec->pix_fmt) + ":time_base=" + std::to_string(s->time_base.num) +
+                                 "/" + std::to_string(s->time_base.den) + ":pixel_aspect=" +
+                                 std::to_string(v->dec->sample_aspect_ratio.num) + "/" +
+                                 std::to_string(std::max(1, v->dec->sample_aspect_ratio.den)) + ":frame_rate=" +
+                                 std::to_string(fr.num) + "/" + std::to_string(fr.den);
+        if (!build_graph(*v, "buffer", args, "buffersink", vf + ",format=" + av_get_pix_fmt_name(pf))) return;
+        v->enc->width = av_buffersink_get_w(v->sink);
+        v->enc->height = av_buffersink_get_h(v->sink);
+        v->enc->sample_aspect_ratio = av_buffersink_get_sample_aspect_ratio(v->sink);
+        v->enc->pix_fmt = static_cast<AVPixelFormat>(av_buffersink_get_format(v->sink));
+        v->enc->framerate = fr;
+        v->enc->time_base = av_inv_q(fr);
+        if (out.fmt->oformat->flags & AVFMT_GLOBALHEADER) v->enc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+        const int e = avcodec_open2(v->enc, c, nullptr);
+        if (e < 0) { fail("ffmpeg", std::string("the ") + c->name + " encoder: " + av_words(e)); return; }
+    }
+    if (Lane* a = audio == 0 ? nullptr : add(AVMEDIA_TYPE_AUDIO)) {
+        if (audio == 2) {
+            a->copy = true;
+        } else {
+            if (!open_decoder(*a, in.fmt)) return;
+            const AVCodecID id = av_guess_codec(out.fmt->oformat, nullptr, out_path.c_str(), nullptr, AVMEDIA_TYPE_AUDIO);
+            const AVCodec* c = avcodec_find_encoder(id);
+            if (!c) { fail("ffmpeg", std::string("no audio encoder for ") + avcodec_get_name(id) + " here"); return; }
+            a->enc = avcodec_alloc_context3(c);
+            const auto sfs = supported<AVSampleFormat>(a->enc, c, 3, AV_SAMPLE_FMT_NONE);
+            AVSampleFormat sf = a->dec->sample_fmt;
+            if (!sfs.empty() && std::find(sfs.begin(), sfs.end(), sf) == sfs.end()) sf = sfs.front();
+            const auto rates = supported<int>(a->enc, c, 2, 0);
+            int rate = a->dec->sample_rate;
+            if (!rates.empty() && std::find(rates.begin(), rates.end(), rate) == rates.end()) {
+                rate = rates.front();
+                for (const int r : rates) if (r == 44100 || r == 48000) { rate = r; break; }
+            }
+            AVChannelLayout layout{};
+            if (a->dec->ch_layout.nb_channels > 2) av_channel_layout_default(&layout, 2);   // most encoders take stereo
+            else av_channel_layout_copy(&layout, &a->dec->ch_layout);
+            if (layout.order == AV_CHANNEL_ORDER_UNSPEC) av_channel_layout_default(&layout, layout.nb_channels);
+            char dec_layout[128] = {}, out_layout[128] = {};
+            AVChannelLayout dl{};
+            av_channel_layout_copy(&dl, &a->dec->ch_layout);
+            if (dl.order == AV_CHANNEL_ORDER_UNSPEC) av_channel_layout_default(&dl, dl.nb_channels);
+            av_channel_layout_describe(&dl, dec_layout, sizeof dec_layout);
+            av_channel_layout_describe(&layout, out_layout, sizeof out_layout);
+            av_channel_layout_uninit(&dl);
+            AVStream* s = in.fmt->streams[a->in_index];
+            const std::string args = "time_base=" + std::to_string(s->time_base.num) + "/" + std::to_string(s->time_base.den) +
+                                     ":sample_rate=" + std::to_string(a->dec->sample_rate) + ":sample_fmt=" +
+                                     av_get_sample_fmt_name(a->dec->sample_fmt) + ":channel_layout=" + dec_layout;
+            if (!build_graph(*a, "abuffer", args, "abuffersink",
+                             std::string("aformat=sample_fmts=") + av_get_sample_fmt_name(sf) + ":sample_rates=" +
+                                 std::to_string(rate) + ":channel_layouts=" + out_layout))
+                return;
+            a->enc->sample_fmt = sf;
+            a->enc->sample_rate = rate;
+            av_channel_layout_copy(&a->enc->ch_layout, &layout);
+            av_channel_layout_uninit(&layout);
+            a->enc->time_base = AVRational{1, rate};
+            if (out.fmt->oformat->flags & AVFMT_GLOBALHEADER) a->enc->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
+            const int e = avcodec_open2(a->enc, c, nullptr);
+            if (e < 0) { fail("ffmpeg", std::string("the ") + c->name + " encoder: " + av_words(e)); return; }
+            if (a->enc->frame_size > 0 && !(c->capabilities & AV_CODEC_CAP_VARIABLE_FRAME_SIZE))
+                av_buffersink_set_frame_size(a->sink, static_cast<unsigned>(a->enc->frame_size));
+        }
+    }
+    if (lanes.empty()) { fail("ffmpeg", in_path + ": nothing in it to write"); return; }
+    for (auto& l : lanes) {
+        AVStream* os = avformat_new_stream(out.fmt, nullptr);
+        if (l->copy) {
+            avcodec_parameters_copy(os->codecpar, in.fmt->streams[l->in_index]->codecpar);
+            os->codecpar->codec_tag = 0;
+        } else {
+            avcodec_parameters_from_context(os->codecpar, l->enc);
+            os->time_base = l->enc->time_base;
+        }
+        l->out_index = os->index;
+    }
+    if (!out.open()) return;
+
+    AVPacket* pkt = av_packet_alloc();
+    AVPacket* opkt = av_packet_alloc();
+    AVFrame* frame = av_frame_alloc();
+    AVFrame* filtered = av_frame_alloc();
+    bool ok = true;
+    const auto drain_encoder = [&](Lane& l) {
+        while (avcodec_receive_packet(l.enc, opkt) == 0) {
+            AVStream* os = out.fmt->streams[l.out_index];
+            opkt->stream_index = l.out_index;
+            av_packet_rescale_ts(opkt, l.enc->time_base, os->time_base);
+            if (av_interleaved_write_frame(out.fmt, opkt) < 0) ok = false;
+        }
+    };
+    const auto drain_filter = [&](Lane& l) {
+        while (av_buffersink_get_frame(l.sink, filtered) >= 0) {
+            if (filtered->pts != AV_NOPTS_VALUE)
+                filtered->pts = av_rescale_q(filtered->pts, av_buffersink_get_time_base(l.sink), l.enc->time_base);
+            if (l.dec->codec_type == AVMEDIA_TYPE_VIDEO) filtered->pict_type = AV_PICTURE_TYPE_NONE;
+            avcodec_send_frame(l.enc, filtered);
+            av_frame_unref(filtered);
+            drain_encoder(l);
+        }
+    };
+    const auto drain_decoder = [&](Lane& l) {
+        while (avcodec_receive_frame(l.dec, frame) == 0) {
+            frame->pts = frame->best_effort_timestamp;
+            if (av_buffersrc_add_frame_flags(l.src, frame, 0) < 0) ok = false;
+            av_frame_unref(frame);
+            drain_filter(l);
+        }
+    };
+    while (ok && av_read_frame(in.fmt, pkt) >= 0) {
+        Lane* l = nullptr;
+        for (auto& x : lanes) if (x->in_index == pkt->stream_index) l = x.get();
+        if (!l) { av_packet_unref(pkt); continue; }
+        if (l->copy) {
+            AVStream* is = in.fmt->streams[l->in_index];
+            AVStream* os = out.fmt->streams[l->out_index];
+            av_packet_rescale_ts(pkt, is->time_base, os->time_base);
+            pkt->stream_index = l->out_index;
+            pkt->pos = -1;
+            if (av_interleaved_write_frame(out.fmt, pkt) < 0) ok = false;
+            continue;
+        }
+        avcodec_send_packet(l->dec, pkt);
+        av_packet_unref(pkt);
+        drain_decoder(*l);
+    }
+    for (auto& l : lanes) {   // the ends: what the decoder, the filter and the encoder still hold
+        if (l->copy) continue;
+        avcodec_send_packet(l->dec, nullptr);
+        drain_decoder(*l);
+        if (av_buffersrc_add_frame_flags(l->src, nullptr, 0) < 0) ok = false;
+        drain_filter(*l);
+        avcodec_send_frame(l->enc, nullptr);
+        drain_encoder(*l);
+    }
+    if (!ok) fail("ffmpeg", out_path + ": could not write all of it");
+    av_frame_free(&frame);
+    av_frame_free(&filtered);
+    av_packet_free(&pkt);
+    av_packet_free(&opkt);
+}
+
+#endif  // MT_HAVE_LIBAV
+
+// printf '%s\n' "$file"; ffprobe -v error -show_entries stream=codec_type,codec_name:format=duration -of compact=p=0 "$file"
+inline void media_info(const std::string& file) {
+    std::cout << file << '\n';
+#ifdef MT_HAVE_LIBAV
+    MediaIn in(file);
+    if (!in) return;
+    for (unsigned i = 0; i < in.fmt->nb_streams; ++i) {
+        const AVCodecParameters* p = in.fmt->streams[i]->codecpar;
+        const char* type = av_get_media_type_string(p->codec_type);
+        std::cout << "codec_name=" << avcodec_get_name(p->codec_id) << "|codec_type=" << (type ? type : "unknown") << '\n';
+    }
+    if (in.fmt->duration == AV_NOPTS_VALUE) std::cout << "duration=N/A\n";
+    else {
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "duration=%f\n", static_cast<double>(in.fmt->duration) / AV_TIME_BASE);
+        std::cout << buf;
+    }
+    std::cout.flush();
+#else
+    run_argv({"ffprobe", "-v", "error", "-show_entries", "stream=codec_type,codec_name:format=duration", "-of", "compact=p=0", file},
+             nullptr, false, nullptr);
+#endif
+}
+
+// [[ -n $(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "$file") ]]
+inline bool has_audio(const std::string& file) {
+#ifdef MT_HAVE_LIBAV
+    MediaIn in(file);
+    return in && in.best(AVMEDIA_TYPE_AUDIO) >= 0;
+#else
+    Lines out;
+    run_argv({"ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", file}, nullptr, true, &out);
+    return !out.empty();
+#endif
+}
+
+// The audio, copied as it is into a file named for its codec (ffmpeg -vn -c:a copy).
+inline void extract_audio(const std::string& file, const std::string& folder) {
+#ifdef MT_HAVE_LIBAV
+    std::string codec;
+    int index = -1;
+    {
+        MediaIn in(file);
+        if (!in) return;
+        index = in.best(AVMEDIA_TYPE_AUDIO);
+        if (index < 0) { fail("ffmpeg", file + ": no audio in it"); return; }
+        codec = avcodec_get_name(in.fmt->streams[index]->codecpar->codec_id);
+    }
+    const std::string out = (fs::path(folder) / (stem_of(file) + "." + audio_ending(codec))).string();
+    if (ready_to_write(folder, out)) remux(file, out, {index});
+#else
+    Lines c;
+    run_argv({"ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name", "-of", "csv=p=0", file},
+             nullptr, true, &c);
+    const std::string out = (fs::path(folder) / (stem_of(file) + "." + audio_ending(c.empty() ? "" : c[0]))).string();
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (int s = run_argv({"ffmpeg", "-nostdin", "-loglevel", "error", "-n", "-i", file, "-vn", "-c:a", "copy", out}, nullptr, false, nullptr)) status = s;
+#endif
+}
+
+// ffmpeg -n -i "$file" -vn FOLDER/NAME.TO
+inline void convert_audio(const std::string& file, const std::string& to, const std::string& folder) {
+    const std::string out = (fs::path(folder) / (stem_of(file) + "." + to)).string();
+#ifdef MT_HAVE_LIBAV
+    if (ready_to_write(folder, out)) transcode(file, out, "", 1);
+#else
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (int s = run_argv({"ffmpeg", "-nostdin", "-loglevel", "error", "-n", "-i", file, "-vn", out}, nullptr, false, nullptr)) status = s;
+#endif
+}
+
+// ffmpeg -n -i "$file" FOLDER/NAME.TO
+inline void convert_video(const std::string& file, const std::string& to, const std::string& folder) {
+    const std::string out = (fs::path(folder) / (stem_of(file) + "." + to)).string();
+#ifdef MT_HAVE_LIBAV
+    if (ready_to_write(folder, out)) transcode(file, out, "null", 1);
+#else
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (int s = run_argv({"ffmpeg", "-nostdin", "-loglevel", "error", "-n", "-i", file, out}, nullptr, false, nullptr)) status = s;
+#endif
+}
+
+// ffmpeg -n -i "$file" -vf scale=-2:HEIGHT -c:a copy FOLDER/NAME
+inline void resize_video(const std::string& file, long height, const std::string& folder) {
+    const std::string out = (fs::path(folder) / base_name(file)).string();
+#ifdef MT_HAVE_LIBAV
+    if (ready_to_write(folder, out)) transcode(file, out, "scale=-2:" + std::to_string(height), 2);
+#else
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (int s = run_argv({"ffmpeg", "-nostdin", "-loglevel", "error", "-n", "-i", file, "-vf", "scale=-2:" + std::to_string(height),
+                          "-c:a", "copy", out}, nullptr, false, nullptr)) status = s;
+#endif
+}
+
+// ffmpeg -n -ss START -t SECONDS -i "$file" -c copy FOLDER/NAME
+inline void cut_clip(const std::string& file, const std::string& start, long seconds, const std::string& folder) {
+    const std::string out = (fs::path(folder) / base_name(file)).string();
+#ifdef MT_HAVE_LIBAV
+    std::vector<int> keep;
+    {
+        MediaIn in(file);
+        if (!in) return;
+        keep = {in.best(AVMEDIA_TYPE_VIDEO), in.best(AVMEDIA_TYPE_AUDIO)};
+    }
+    if (ready_to_write(folder, out)) remux(file, out, keep, seconds_of(start), static_cast<double>(seconds));
+#else
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    if (int s = run_argv({"ffmpeg", "-nostdin", "-loglevel", "error", "-n", "-ss", start, "-t", std::to_string(seconds), "-i", file,
+                          "-c", "copy", out}, nullptr, false, nullptr)) status = s;
+#endif
+}
+
+#ifdef MT_HAVE_MAGICK
+inline void magick_start() {
+    static std::once_flag once;
+    std::call_once(once, [] { Magick::InitializeMagick(nullptr); });
+}
+#endif
+
+// ImageMagick 7 is `magick`; 6 is `convert` (same arguments here).
+inline std::string magick_program() { return have_program("magick") ? "magick" : "convert"; }
+
+// magick "$file" -resize SIZE FOLDER/NAME
+inline void resize_image(const std::string& file, const std::string& size, const std::string& folder) {
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    const std::string out = (fs::path(folder) / base_name(file)).string();
+#ifdef MT_HAVE_MAGICK
+    magick_start();
+    try {
+        Magick::Image img;
+        img.read(file);
+        img.resize(Magick::Geometry(size));
+        img.write(out);
+    } catch (const Magick::Exception& e) {
+        fail("magick", e.what());
+    }
+#else
+    if (int s = run_argv({magick_program(), file, "-resize", size, out}, nullptr, false, nullptr)) status = s;
+#endif
+}
+
+// magick "$file" FOLDER/NAME.TO
+inline void convert_image(const std::string& file, const std::string& to, const std::string& folder) {
+    std::error_code ec;
+    fs::create_directories(folder, ec);
+    const std::string out = (fs::path(folder) / (stem_of(file) + "." + to)).string();
+#ifdef MT_HAVE_MAGICK
+    magick_start();
+    try {
+        Magick::Image img;
+        img.read(file);
+        img.write(out);
+    } catch (const Magick::Exception& e) {
+        fail("magick", e.what());
+    }
+#else
+    if (int s = run_argv({magick_program(), file, out}, nullptr, false, nullptr)) status = s;
+#endif
 }
 
 // ── options ─────────────────────────────────────────────────────────────────

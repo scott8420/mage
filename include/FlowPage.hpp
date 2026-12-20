@@ -139,6 +139,9 @@ private:
     bool ready_to_run();          // false (and says why) when a program is missing
     void build_tool();            // Build a tool...: ask where, write the project, cmake it
     void build_in(const std::string& parent);
+    void pick_build_folder();
+    // libraries (catalog names) the tool could link that are not installed for building, with their package
+    std::vector<std::pair<std::string, std::string>> missing_libraries(const std::vector<std::string>& libs) const;
     void show_cpp(bool cpp);      // the script area shows the bash or the C++
     // The files the part before For each lists, run in `cwd` (nullopt: it could not run).
     std::optional<std::vector<std::string>> list_files(const std::string& cwd, std::string& errs) const;

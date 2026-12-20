@@ -34,6 +34,7 @@ struct CppTool {
     std::vector<std::string> by_program;   // "3. Pull out its audio (ffmpeg)", run by the real program
     std::vector<std::string> options;      // "--pattern TEXT", for the page
     std::vector<std::string> programs;     // catalog tools the boxes run by the real program call ("ffmpeg")
+    std::vector<std::string> libraries;    // s020: "libav", "Magick++" -- the catalog names of the libraries it can use
 };
 
 // nullopt (and `error`, in words) when the flow cannot become a script yet:

@@ -75,7 +75,10 @@ bool native(const NodeDef& d, const Node& n) {
         "cut-fields", "sort-lines", "squash-repeats", "first-lines", "last-lines", "count-lines", "swap-characters",
         "delete-characters", "save-file", "append-file", "for-each-file", "say-name", "copy-to-folder",
         "move-to-folder", "count-lines-in", "count-matches-in", "if-ends-with", "if-has-pattern", "if-bigger-than",
-        "if-already-in"};
+        "if-already-in",
+        // s020: through libav / Magick++ when the build finds them, else ffmpeg / magick
+        "media-info", "extract-audio", "convert-audio", "convert-video", "resize-video", "cut-clip", "if-has-audio",
+        "resize-image", "convert-image"};
     if (!ids.count(d.id)) return false;
     // tr's [:classes:] and awk's many-character separators (a regex) stay with the real program.
     for (const auto& p : d.params) {
@@ -85,6 +88,13 @@ bool native(const NodeDef& d, const Node& n) {
         if (d.id == "cut-fields" && p.id == "separator" && v.size() != 1) return false;
     }
     return true;
+}
+
+// Which library a box uses when the tool is built with it ("" = none).
+std::string library_of(const NodeDef& d) {
+    if (d.tool == "ffmpeg") return "libav";
+    if (d.tool == "magick") return "Magick++";
+    return {};
 }
 
 struct Opt {
@@ -144,8 +154,13 @@ std::optional<CppTool> flow_to_cpp(const Flow& f, const NodeLibrary& lib, std::s
         fn[id] = name;
         const bool c = native(d, n);
         const std::string line = box_line(n, d);
+        const std::string lib_name = c ? library_of(d) : std::string();
+        if (!lib_name.empty() && std::find(t.libraries.begin(), t.libraries.end(), lib_name) == t.libraries.end())
+            t.libraries.push_back(lib_name);
         const std::string head = std::to_string(step_of[id]) + ". " + d.title +
-                                 (c ? std::string() : " -- run by the real program" + (d.tool.empty() ? std::string() : " (" + d.tool + ")"));
+                                 (c ? (lib_name.empty() ? std::string()
+                                                        : " -- through " + lib_name + " when the build finds it, else the " + d.tool + " program")
+                                    : " -- run by the real program" + (d.tool.empty() ? std::string() : " (" + d.tool + ")"));
         if (!c && !d.tool.empty() && std::find(t.programs.begin(), t.programs.end(), d.tool) == t.programs.end())
             t.programs.push_back(d.tool);
         (c ? t.in_cpp : t.by_program).push_back(std::to_string(step_of[id]) + ". " + d.title +
@@ -212,6 +227,15 @@ std::optional<CppTool> flow_to_cpp(const Flow& f, const NodeLibrary& lib, std::s
             else if (k == "if-has-pattern") { sig = "bool " + name + "(const std::string& file)"; body = "    return mt::has_pattern(file, " + b("pattern") + ", " + b("ignore_case") + ");\n"; }
             else if (k == "if-bigger-than") { sig = "bool " + name + "(const std::string& file)"; body = "    return mt::bigger_than(file, " + b("megabytes") + ");\n"; }
             else if (k == "if-already-in") { sig = "bool " + name + "(const std::string& file)"; body = "    return mt::already_in(file, " + b("folder") + ");\n"; }
+            else if (k == "if-has-audio") { sig = "bool " + name + "(const std::string& file)"; body = "    return mt::has_audio(file);\n"; }
+            else if (k == "media-info") { sig = "void " + name + "(const std::string& file)"; body = "    mt::media_info(file);\n"; }
+            else if (k == "extract-audio") { sig = "void " + name + "(const std::string& file)"; body = "    mt::extract_audio(file, " + b("folder") + ");\n"; }
+            else if (k == "convert-audio") { sig = "void " + name + "(const std::string& file)"; body = "    mt::convert_audio(file, " + b("to") + ", " + b("folder") + ");\n"; }
+            else if (k == "convert-video") { sig = "void " + name + "(const std::string& file)"; body = "    mt::convert_video(file, " + b("to") + ", " + b("folder") + ");\n"; }
+            else if (k == "resize-video") { sig = "void " + name + "(const std::string& file)"; body = "    mt::resize_video(file, " + b("height") + ", " + b("folder") + ");\n"; }
+            else if (k == "cut-clip") { sig = "void " + name + "(const std::string& file)"; body = "    mt::cut_clip(file, " + b("start") + ", " + b("seconds") + ", " + b("folder") + ");\n"; }
+            else if (k == "resize-image") { sig = "void " + name + "(const std::string& file)"; body = "    mt::resize_image(file, " + b("size") + ", " + b("folder") + ");\n"; }
+            else if (k == "convert-image") { sig = "void " + name + "(const std::string& file)"; body = "    mt::convert_image(file, " + b("to") + ", " + b("folder") + ");\n"; }
         }
         funcs += sig + " {\n" + body + "}\n";
     }
@@ -358,6 +382,36 @@ std::optional<CppTool> flow_to_cpp(const Flow& f, const NodeLibrary& lib, std::s
               "add_executable(" + t.name + " main.cpp)\n"
               "find_package(Threads REQUIRED)   # mage_tool.hpp feeds a program its input on a thread\n"
               "target_link_libraries(" + t.name + " PRIVATE Threads::Threads)\n";
+    if (!t.libraries.empty()) {
+        // The libraries, through pkg-config. Found: the boxes use them. Not found: the
+        // boxes call the programs instead -- unless MAGE_NEED_LIBS is ON, which stops
+        // the build and says what to install.
+        t.cmake += "\n# The media boxes use these libraries when they are here, and the programs\n"
+                   "# (ffmpeg, magick) when they are not. -DMAGE_NEED_LIBS=ON: stop instead.\n"
+                   "option(MAGE_NEED_LIBS \"Stop when a library is missing instead of calling the programs\" OFF)\n"
+                   "find_package(PkgConfig)\n";
+        struct L { const char* name; const char* var; const char* modules; const char* define; const char* program; const char* install; };
+        static const L libs[] = {
+            {"libav", "LIBAV", "libavformat libavcodec libavfilter libavutil", "MT_HAVE_LIBAV", "ffmpeg",
+             "Fedora: sudo dnf install ffmpeg-free-devel   Debian / Ubuntu: sudo apt install libavfilter-dev   Arch: sudo pacman -S ffmpeg"},
+            {"Magick++", "MAGICK", "Magick++", "MT_HAVE_MAGICK", "magick",
+             "Fedora: sudo dnf install ImageMagick-c++-devel   Debian / Ubuntu: sudo apt install libmagick++-dev   Arch: sudo pacman -S imagemagick"}};
+        for (const auto& l : libs) {
+            if (std::find(t.libraries.begin(), t.libraries.end(), l.name) == t.libraries.end()) continue;
+            const std::string v = l.var;
+            t.cmake += "\nif(PKG_CONFIG_FOUND)\n  pkg_check_modules(" + v + " IMPORTED_TARGET " + l.modules + ")\nendif()\n"
+                       "if(" + v + "_FOUND)\n"
+                       "  target_link_libraries(" + t.name + " PRIVATE PkgConfig::" + v + ")\n"
+                       "  target_compile_definitions(" + t.name + " PRIVATE " + l.define + ")\n"
+                       "  message(STATUS \"" + l.name + " found: the boxes that need it use the library\")\n"
+                       "elseif(MAGE_NEED_LIBS)\n"
+                       "  message(FATAL_ERROR \"" + l.name + " is not installed (or pkg-config is missing). " + l.install + "\")\n"
+                       "else()\n"
+                       "  message(WARNING \"" + l.name + " is not installed: the boxes that need it will call the " + l.program +
+                       " program instead. To use the library: " + l.install + "\")\n"
+                       "endif()\n";
+        }
+    }
 
     std::string r = "# " + t.name + "\n\n" + (f.title.empty() ? std::string("A flow") : f.title) +
                     ", built by Mage into a C++ program.\n\n";
@@ -366,6 +420,11 @@ std::optional<CppTool> flow_to_cpp(const Flow& f, const NodeLibrary& lib, std::s
          "It needs g++ (or clang) with C++23 and CMake 3.20 or newer.\n\n" +
          (install.empty() ? std::string() : "On the machine Mage built it on, this installs what it needs:\n\n```\n" + install + "\n```\n\n") +
          "## What is inside\n\n"
+         + (t.libraries.empty() ? std::string()
+                                : "The media boxes use " + [&] { std::string s; for (const auto& l : t.libraries) s += (s.empty() ? "" : " and ") + l; return s; }() +
+                                      " when the build finds them (cmake says which), and the " +
+                                      [&] { std::string s; for (const auto& l : t.libraries) s += (s.empty() ? "" : " and ") + std::string(l == "libav" ? "ffmpeg" : "magick"); return s; }() +
+                                      " program" + (t.libraries.size() > 1 ? "s" : "") + " when it does not. `cmake -DMAGE_NEED_LIBS=ON ...` stops instead.\n\n") +
          "- `main.cpp` -- one function per box, the box's bash line written above it, and `main()` calling them "
          "the way the wires go.\n- `mage_tool.hpp` -- the helpers the boxes stand on.\n\n";
     if (!t.in_cpp.empty()) {

@@ -56,6 +56,9 @@ struct Tool {
     // distro key -> package name; nullopt = "not offered on this distro".
     std::map<std::string, std::optional<std::string>> packages;
     std::vector<Flag>        flags;
+    // s020: a library, not a program: its pkg-config modules ("libavformat").
+    // Found when pkg-config knows the first one (commands = {"pc:<module>"}).
+    std::vector<std::string> pkgconfig;
 };
 
 struct Catalog {

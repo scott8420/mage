@@ -86,6 +86,12 @@ std::optional<Catalog> parse_catalog(const std::string& text, std::string& error
             for (const auto& c : t["commands"])
                 if (c.is_string() && !c.get<std::string>().empty())
                     tool.commands.push_back(c.get<std::string>());
+        if (t.contains("pkgconfig") && t["pkgconfig"].is_array())
+            for (const auto& c : t["pkgconfig"])
+                if (c.is_string() && !c.get<std::string>().empty())
+                    tool.pkgconfig.push_back(c.get<std::string>());
+        if (!tool.pkgconfig.empty() && tool.commands.empty())   // s020: a library is found through pkg-config
+            tool.commands.push_back("pc:" + tool.pkgconfig.front());
         if (tool.commands.empty()) tool.commands.push_back(tool.name);
 
         if (t.contains("packages") && t["packages"].is_object()) {

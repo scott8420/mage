@@ -1,3 +1,4 @@
+#include <cstdio>
 #include "model/Inventory.hpp"
 
 #include <cstdlib>
@@ -89,7 +90,7 @@ Inventory build_inventory(const Catalog& catalog,
 
     // std::map iterates A-Z, which is the order the page lists them in.
     for (const auto& [cmd, path] : exes) {
-        if (claimed.contains(cmd)) continue;
+        if (claimed.contains(cmd) || cmd.starts_with("pc:")) continue;   // a library module is not a command
         Entry e;
         e.name    = cmd;
         e.state   = State::Uncatalogued;
@@ -126,7 +127,20 @@ std::map<std::string, std::string> scan_path(const std::string& path_env) {
 
 std::map<std::string, std::string> HostProbe::executables() const {
     const char* p = std::getenv("PATH");
-    return scan_path(p ? p : "/usr/local/bin:/usr/bin:/bin");
+    auto out = scan_path(p ? p : "/usr/local/bin:/usr/bin:/bin");
+    // s020: the libraries pkg-config knows, as "pc:<module>" (the catalog's
+    // library entries look for those). No pkg-config: no libraries found.
+    if (out.contains("pkg-config"))
+        if (FILE* pc = ::popen("pkg-config --list-all 2>/dev/null", "r")) {
+            char line[512];
+            while (std::fgets(line, sizeof line, pc)) {
+                std::string l = line;
+                const auto sp = l.find_first_of(" \t\n");
+                if (sp != 0 && sp != std::string::npos) out["pc:" + l.substr(0, sp)] = "pkg-config";
+            }
+            ::pclose(pc);
+        }
+    return out;
 }
 
 Distro HostProbe::distro() const {

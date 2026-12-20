@@ -11,6 +11,8 @@
 //
 //   cmake --build build --target mage_selftest && ./build/mage_selftest
 
+#include <cmath>
+#include <functional>
 #include "core/Document.hpp"
 #include "core/Drawers.hpp"
 #include "core/About.hpp"
@@ -2401,10 +2403,12 @@ int main() {
                             const auto media = m::make_chain(*lib, "Audio", {{"files-of-type", {{"types", "mp4"}}}, {"for-each-file", {}},
                                                                              {"extract-audio", {}}});
                             const auto tm = m::flow_to_cpp(media, *lib, e2, "sudo dnf install gcc-c++ cmake ffmpeg-free");
-                            check("tool: a media box runs ffmpeg by bash; the README says how to install it here",
-                                  tm && tm->programs == std::vector<std::string>{"ffmpeg"} && tm->by_program.size() == 1 &&
+                            check("tool: a media box goes through libav (else ffmpeg); the README says how to install it here",
+                                  tm && tm->libraries == std::vector<std::string>{"libav"} && tm->by_program.empty() &&
                                       tm->readme.find("sudo dnf install gcc-c++ cmake ffmpeg-free") != std::string::npos &&
-                                      tm->main_cpp.find("run by the real program (ffmpeg)") != std::string::npos,
+                                      tm->readme.find("and the ffmpeg program when it does not") != std::string::npos &&
+                                      tm->main_cpp.find("through libav when the build finds it, else the ffmpeg program") != std::string::npos &&
+                                      tm->cmake.find("pkg_check_modules(LIBAV IMPORTED_TARGET") != std::string::npos,
                                   tm ? tm->readme : e2);
                         }
                         const auto t3 = m::make_chain(*lib, "Columns", {{"read-file", {{"file", "data.csv"}}},
@@ -2429,6 +2433,137 @@ int main() {
                         if (!bin4.empty())
                             check("tool: the loop copied the files with warnings", fs::exists(d / "flagged" / "a.log") &&
                                   fs::exists(d / "flagged" / "c.LOG") && !fs::exists(d / "flagged" / "b.log"));
+
+                        // s020: the media and image boxes, through libav / Magick++ (cmake finds them)
+                        // and through the ffmpeg / convert programs (g++ alone). The script and both
+                        // programs run on their own copy of the same files; what they print and the
+                        // files they make must match.
+                        const bool have_ff = run_out("command -v ffmpeg").find("ffmpeg") != std::string::npos;
+                        const bool have_im = run_out("command -v magick || command -v convert").find("/") != std::string::npos;
+                        if (!have_ff || !have_im || !have_cmake) {
+                            std::cout << "  SKIP  tool: no ffmpeg, ImageMagick or cmake here, the media tools are not tried\n";
+                        } else {
+                            const auto md = base / "media-src";
+                            fs::create_directories(md / "videos");
+                            run_out("cd '" + md.string() + "' && ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=size=320x240:rate=25:duration=3 "
+                                    "-f lavfi -i sine=frequency=440:duration=3 -c:v libx264 -pix_fmt yuv420p -c:a aac -shortest videos/talk.mp4 && "
+                                    "ffmpeg -nostdin -loglevel error -f lavfi -i testsrc=size=320x240:rate=25:duration=2 -c:v libx264 -pix_fmt yuv420p videos/quiet.mp4 && "
+                                    "convert -size 200x100 xc:red videos/red.png && convert -size 50x40 xc:blue videos/blue.png");
+                            fs::create_directories(base / "shim");
+                            std::ofstream(base / "shim" / "magick") << "#!/bin/sh\nexec convert \"$@\"\n";
+                            fs::permissions(base / "shim" / "magick", fs::perms::owner_all);
+                            const bool libs_here = run_out("pkg-config --exists libavformat libavcodec libavfilter libavutil Magick++ && echo yes").find("yes") != std::string::npos;
+                            const auto files_in = [&](const fs::path& p) {
+                                return run_out("cd '" + p.string() + "' && find . -type f ! -name '*.sh' | sort");
+                            };
+                            const auto media_same = [&](const std::string& what, const m::Flow& fl, const std::function<void(const fs::path&)>& more) {
+                                std::string err;
+                                const auto t = m::flow_to_cpp(fl, *lib, err);
+                                const auto sh = m::flow_script(fl, *lib, err);
+                                if (!t || !sh) { check("tool: " + what, false, err); return; }
+                                const auto pd = base / ("proj" + std::to_string(++n));
+                                fs::create_directories(pd);
+                                std::ofstream(pd / "main.cpp") << t->main_cpp;
+                                std::ofstream(pd / "mage_tool.hpp") << slurped;
+                                std::ofstream(pd / "CMakeLists.txt") << t->cmake;
+                                // with the libraries (cmake), and with the programs (g++, no defines)
+                                const std::string cm = run_out("cmake -S '" + pd.string() + "' -B '" + (pd / "build").string() +
+                                                               "' -DMAGE_NEED_LIBS=" + (libs_here ? "ON" : "OFF") +
+                                                               " && cmake --build '" + (pd / "build").string() + "'");
+                                const std::string bin_lib = (pd / "build" / t->name).string();
+                                const std::string bin_cli = (pd / (t->name + "-cli")).string();
+                                const std::string gl = run_out("g++ -std=c++23 -O0 -Wall -Wextra -Werror -o '" + bin_cli + "' '" +
+                                                               (pd / "main.cpp").string() + "' -pthread");
+                                if (!fs::exists(bin_lib) || !fs::exists(bin_cli)) {
+                                    check("tool: " + what + " -- it builds", false, cm + "\n" + gl);
+                                    return;
+                                }
+                                if (libs_here)
+                                    check("tool: " + what + " -- cmake linked the libraries",
+                                          cm.find("libav found") != std::string::npos || cm.find("Magick++ found") != std::string::npos, cm);
+                                std::string outs[3], made[3];
+                                // IM6 has no magick program: the script gets a stand-in that calls convert
+                                const std::string shim = run_out("command -v magick").find("/") != std::string::npos
+                                                             ? std::string()
+                                                             : "PATH='" + (base / "shim").string() + "':$PATH ";
+                                const std::string runs[3] = {shim + "bash ../flow.sh", "'" + bin_lib + "'", "'" + bin_cli + "'"};
+                                for (int k = 0; k < 3; ++k) {
+                                    const auto wd = pd / ("run" + std::to_string(k));
+                                    fs::create_directories(wd);
+                                    fs::copy(md, wd, fs::copy_options::recursive);
+                                    std::ofstream(pd / "flow.sh") << *sh;
+                                    outs[k] = run_out("cd '" + wd.string() + "' && " + runs[k] + " 2>/dev/null; true");
+                                    made[k] = files_in(wd);
+                                    if (more) more(wd);
+                                }
+                                check("tool: " + what + " -- libav / Magick++ and the programs print what the script prints",
+                                      outs[0] == outs[1] && outs[0] == outs[2],
+                                      "bash:\n" + outs[0] + "lib:\n" + outs[1] + "programs:\n" + outs[2]);
+                                check("tool: " + what + " -- and make the same files",
+                                      made[0] == made[1] && made[0] == made[2],
+                                      "bash:\n" + made[0] + "lib:\n" + made[1] + "programs:\n" + made[2]);
+                            };
+                            const auto probe = [&](const fs::path& f, const std::string& what) {
+                                return run_out("ffprobe -v error " + what + " -of csv=p=0 '" + f.string() + "'");
+                            };
+                            // ffprobe-like facts of each video
+                            media_same("media info", m::make_chain(*lib, "Facts", {{"files-of-type", {{"folder", "videos"}, {"types", "mp4"}}},
+                                                                                  {"for-each-file", {}}, {"media-info", {}}}), nullptr);
+                            // an If on audio: the sound goes out, the silent one is cut short
+                            {
+                                auto fa = m::make_chain(*lib, "Sound", {{"files-of-type", {{"folder", "videos"}, {"types", "mp4"}}},
+                                                                       {"for-each-file", {}}, {"if-has-audio", {}}});
+                                std::string ya, na;
+                                const std::string test = fa.nodes[2].id;
+                                fa = m::insert_after(fa, *lib, test, "extract-audio", 0, 0, &ya, "yes");
+                                fa = m::insert_after(fa, *lib, test, "cut-clip", 0, 0, &na, "no");
+                                fa = m::set_value(fa, na, "seconds", "1");
+                                media_same("if has audio: extract the audio, else cut a clip", fa, [&](const fs::path& wd) {
+                                    const std::string c = probe(wd / "audio" / "talk.m4a", "-show_entries stream=codec_name");
+                                    check("tool: the audio came out as aac (" + wd.filename().string() + ")", c == "aac\n", c);
+                                    const std::string l = probe(wd / "clips" / "quiet.mp4", "-show_entries format=duration");
+                                    check("tool: the clip is about a second long (" + wd.filename().string() + ")",
+                                          !l.empty() && std::abs(std::stod(l) - 1.0) < 0.2, l);
+                                });
+                            }
+                            // converts and resizes
+                            {
+                                auto fv = m::make_chain(*lib, "Conv", {{"files-of-type", {{"folder", "videos"}, {"types", "mp4"}}},
+                                                                      {"for-each-file", {}}, {"resize-video", {{"height", "120"}}}});
+                                media_same("resize video to 120 high", fv, [&](const fs::path& wd) {
+                                    const std::string s2 = probe(wd / "smaller" / "talk.mp4", "-select_streams v:0 -show_entries stream=width,height");
+                                    check("tool: the video is 160x120 (" + wd.filename().string() + ")", s2 == "160,120\n", s2);
+                                });
+                                auto fc = m::make_chain(*lib, "Conv", {{"files-of-type", {{"folder", "videos"}, {"types", "mp4"}}},
+                                                                      {"for-each-file", {}}, {"convert-video", {{"to", "mkv"}}}});
+                                media_same("convert video to mkv", fc, [&](const fs::path& wd) {
+                                    const std::string s2 = probe(wd / "converted" / "talk.mkv", "-show_entries stream=codec_type");
+                                    check("tool: the mkv has video and audio (" + wd.filename().string() + ")",
+                                          s2.find("video") != std::string::npos && s2.find("audio") != std::string::npos, s2);
+                                });
+                                auto fm = m::make_chain(*lib, "Conv", {{"files-of-type", {{"folder", "videos"}, {"types", "mp4"}}},
+                                                                      {"for-each-file", {}}, {"convert-audio", {{"to", "mp3"}}}});
+                                media_same("convert audio to mp3", fm, [&](const fs::path& wd) {
+                                    const std::string s2 = probe(wd / "audio" / "talk.mp3", "-show_entries stream=codec_name");
+                                    check("tool: the mp3 is mp3 (" + wd.filename().string() + ")", s2 == "mp3\n", s2);
+                                });
+                            }
+                            {
+                                auto fi = m::make_chain(*lib, "Pics", {{"files-of-type", {{"folder", "videos"}, {"types", "png"}}},
+                                                                      {"for-each-file", {}}, {"resize-image", {{"size", "100x100>"}}}});
+                                media_same("resize images (only the big one shrinks)", fi, [&](const fs::path& wd) {
+                                    const std::string a = run_out("identify -format '%wx%h ' '" + (wd / "small" / "red.png").string() + "' '" +
+                                                                  (wd / "small" / "blue.png").string() + "'");
+                                    check("tool: red is 100x50 and blue stays 50x40 (" + wd.filename().string() + ")", a == "100x50 50x40 ", a);
+                                });
+                                auto fj = m::make_chain(*lib, "Pics", {{"files-of-type", {{"folder", "videos"}, {"types", "png"}}},
+                                                                      {"for-each-file", {}}, {"convert-image", {{"to", "jpg"}}}});
+                                media_same("convert images to jpg", fj, [&](const fs::path& wd) {
+                                    const std::string a = run_out("identify -format '%m ' '" + (wd / "converted" / "red.jpg").string() + "'");
+                                    check("tool: red.jpg is a JPEG (" + wd.filename().string() + ")", a == "JPEG ", a);
+                                });
+                            }
+                        }
                     }
 #endif
                 }

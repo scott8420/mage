@@ -1233,6 +1233,70 @@
           "what": "compile it"
         }
       ]
+    },
+    {
+      "name": "pkg-config",
+      "category": "build",
+      "summary": "Tell a build where a library's headers and files are.",
+      "package": "pkg-config",
+      "packages": {
+        "fedora": "pkgconf-pkg-config"
+      },
+      "flags": [
+        {
+          "flag": "--exists NAME",
+          "what": "is the library here?"
+        },
+        {
+          "flag": "--cflags --libs NAME",
+          "what": "what the compiler needs to use it"
+        },
+        {
+          "flag": "--list-all",
+          "what": "every library it knows"
+        }
+      ]
+    },
+    {
+      "name": "libav",
+      "category": "build",
+      "summary": "FFmpeg's libraries, to read, convert and write audio and video from C++.",
+      "pkgconfig": [
+        "libavfilter",
+        "libavformat",
+        "libavcodec",
+        "libavutil"
+      ],
+      "package": "libavfilter-dev",
+      "packages": {
+        "fedora": "ffmpeg-free-devel",
+        "arch": "ffmpeg"
+      },
+      "flags": [
+        {
+          "flag": "pkg-config --cflags --libs libavformat",
+          "what": "how to build against it"
+        }
+      ]
+    },
+    {
+      "name": "Magick++",
+      "category": "build",
+      "summary": "ImageMagick's C++ library, to resize and convert pictures from C++.",
+      "pkgconfig": [
+        "Magick++"
+      ],
+      "package": "libmagick++-dev",
+      "packages": {
+        "fedora": "ImageMagick-c++-devel",
+        "arch": "imagemagick"
+      },
+      "flags": [
+        {
+          "flag": "pkg-config --cflags --libs Magick++",
+          "what": "how to build against it"
+        }
+      ]
     }
   ]
 }

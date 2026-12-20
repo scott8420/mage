@@ -1757,10 +1757,23 @@ void FlowPage::show_cpp(bool cpp) {
         return;
     }
     std::string note = "<b>" + esc(t->name) + "</b>, a C++23 program. ";
-    note += t->by_program.empty() ? std::string("Every box is plain C++ (the standard library: &lt;regex&gt;, &lt;filesystem&gt;).")
+    note += t->by_program.empty() ? std::string(t->libraries.empty() ? "Every box is plain C++ (the standard library: &lt;regex&gt;, &lt;filesystem&gt;)."
+                                                                       : "Every box is C++.")
                                   : std::to_string(t->in_cpp.size()) + " boxes are plain C++; " +
                                         std::to_string(t->by_program.size()) + " run the real program with bash (" +
                                         esc([&] { std::string s; for (const auto& b : t->by_program) s += (s.empty() ? "" : ", ") + b; return s; }()) + ").";
+    if (!t->libraries.empty()) {
+        const auto lmiss = missing_libraries(t->libraries);
+        std::string have, lack;
+        for (const auto& l : t->libraries) {
+            const bool gone = std::any_of(lmiss.begin(), lmiss.end(), [&](const auto& m) { return m.first == l; });
+            (gone ? lack : have) += ((gone ? lack : have).empty() ? "" : " and ") + l;
+        }
+        note += " The media boxes link " + esc(have.empty() ? lack : have) +
+                (lack.empty() ? std::string(" (installed here).")
+                              : have.empty() ? std::string(" when it is installed for building, else they call the program.")
+                                             : " (installed here); " + esc(lack) + " is not, so those boxes call the program.");
+    }
     if (!t->options.empty()) {
         note += " Options:";
         for (const auto& o : t->options) note += " <tt>" + esc(o) + "</tt>";
@@ -1805,11 +1818,65 @@ void FlowPage::build_tool() {
         return;
     }
     std::string err;
-    if (!model::flow_to_cpp(m_store.flow, *m_lib, err)) {
+    const auto t = model::flow_to_cpp(m_store.flow, *m_lib, err);
+    if (!t) {
         m_run_status.set_markup("<span foreground=\"" + std::string(kRed) + "\">" + esc(err) + "</span>");
         m_run_status.set_visible(true);
         return;
     }
+    // s020: media and image boxes link libav / Magick++ when their -devel files are
+    // here. Missing: say so, and offer to install them or to build with the programs.
+    const auto lmiss = missing_libraries(t->libraries);
+    if (!lmiss.empty()) {
+        std::string names, programs, pkgs;
+        std::vector<std::string> libs;
+        for (const auto& [l, p] : lmiss) {
+            names += (names.empty() ? "" : " and ") + l;
+            programs += (programs.empty() ? "" : " and ") + std::string(l == "libav" ? "ffmpeg" : "magick");
+            libs.push_back(l);
+        }
+        std::string where;
+        const std::string cmd = install_line(libs, &where);
+        auto ask = Gtk::AlertDialog::create("This tool can use " + names + ", which " + (lmiss.size() == 1 ? "is" : "are") +
+                                            " not installed for building");
+        ask->set_detail("With " + names + ", the media boxes are done inside the tool itself. Without, the tool calls the " +
+                        programs + " program" + (lmiss.size() == 1 ? "" : "s") + " instead, so " +
+                        (lmiss.size() == 1 ? "it has" : "they have") + " to be installed wherever the tool runs.\n\n"
+                        "Building against a library needs its development files (the headers), which come in a "
+                        "separate package." +
+                        (cmd.empty() ? std::string() : "\n\nIn a terminal on " + m_inv->distro.name() + ":\n    " + cmd) +
+                        (where.empty() ? std::string() : "\n\n" + where));
+        std::vector<Glib::ustring> buttons{"Cancel", "Build with the programs"};
+        for (const auto& [l, p] : lmiss) if (!p.empty()) buttons.push_back("Install " + l);
+        ask->set_buttons(buttons);
+        ask->set_cancel_button(0);
+        ask->set_default_button(static_cast<int>(buttons.size()) - 1);
+        ask->set_modal(true);
+        ask->choose(*win, [this, ask, lmiss](const Glib::RefPtr<Gio::AsyncResult>& r) {
+            int a = 0;
+            try { a = ask->choose_finish(r); } catch (const Glib::Error&) { return; }
+            if (a == 1) { pick_build_folder(); return; }
+            int k = 1;
+            for (const auto& [l, p] : lmiss)
+                if (!p.empty() && ++k == a && on_install) on_install(l, p);
+        });
+        return;
+    }
+    pick_build_folder();
+}
+
+std::vector<std::pair<std::string, std::string>> FlowPage::missing_libraries(const std::vector<std::string>& libs) const {
+    std::vector<std::pair<std::string, std::string>> out;
+    for (const auto& l : libs) {
+        const model::Entry* e = m_inv ? m_inv->find(l) : nullptr;
+        if (e && e->state != model::State::Ready) out.push_back({l, e->package.value_or("")});
+    }
+    return out;
+}
+
+void FlowPage::pick_build_folder() {
+    auto* win = dynamic_cast<Gtk::Window*>(get_root());
+    if (!win) return;
     auto pick = Gtk::FileDialog::create();
     pick->set_title("Where should the tool's folder go?");
     pick->select_folder(*win, [this, pick](const Glib::RefPtr<Gio::AsyncResult>& r) {
@@ -1822,8 +1889,10 @@ void FlowPage::build_tool() {
 void FlowPage::build_in(const std::string& parent) {
     std::string err;
     std::vector<std::string> tools{"g++", "cmake"};
-    if (const auto first = model::flow_to_cpp(m_store.flow, *m_lib, err))
+    if (const auto first = model::flow_to_cpp(m_store.flow, *m_lib, err)) {
         tools.insert(tools.end(), first->programs.begin(), first->programs.end());
+        tools.insert(tools.end(), first->libraries.begin(), first->libraries.end());
+    }
     const auto t = model::flow_to_cpp(m_store.flow, *m_lib, err, install_line(tools));
     if (!t || m_runner->busy()) return;
     const auto red = [&](const std::string& why) {
