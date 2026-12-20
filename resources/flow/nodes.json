@@ -420,7 +420,7 @@
       "id": "resize-image",
       "title": "Make the picture smaller",
       "what": "Shrinks a picture to fit a size, keeping its shape; pictures already smaller stay as they are.",
-      "tool": "magick",
+      "tool": "magick", "group": "images",
       "concept": "quoting",
       "kind": "step", "in": "file", "out": "file",
       "params": [
@@ -433,7 +433,7 @@
       "id": "convert-image",
       "title": "Turn the picture into",
       "what": "Saves the picture as another kind (jpg, png, webp...); ImageMagick picks the format from the ending.",
-      "tool": "magick",
+      "tool": "magick", "group": "images",
       "concept": "variables",
       "kind": "step", "in": "file", "out": "file",
       "params": [
@@ -475,6 +475,2489 @@
         { "id": "command", "kind": "text", "label": "Command", "help": "Bash, as you would type it." }
       ],
       "template": "{{command|raw}}"
+    },
+    {
+      "id": "number-lines",
+      "title": "Number the lines",
+      "what": "Puts a line number in front of every line.",
+      "tool": "nl",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "nl -ba"
+    },
+{
+      "id": "reverse-lines",
+      "title": "Last line first",
+      "what": "The same lines, bottom to top.",
+      "tool": "tac",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "tac"
+    },
+{
+      "id": "shuffle-lines",
+      "title": "Shuffle the lines",
+      "what": "The same lines in a random order.",
+      "tool": "shuf",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "shuf"
+    },
+{
+      "id": "wrap-lines",
+      "title": "Wrap long lines",
+      "what": "Breaks lines longer than the width, at spaces.",
+      "tool": "fold",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "width",
+          "kind": "number",
+          "label": "Width",
+          "default": "72",
+          "help": "Characters a line."
+        }
+      ],
+      "template": "fold -s -w {{width|int}}"
+    },
+{
+      "id": "squeeze-spaces",
+      "title": "Squeeze spaces",
+      "what": "Runs of spaces become one space.",
+      "tool": "tr",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "tr -s ' '"
+    },
+{
+      "id": "trim-spaces",
+      "title": "Trim spaces at the ends",
+      "what": "Takes the spaces and tabs off the start and end of every line.",
+      "tool": "sed",
+      "concept": "regex",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "sed 's/^[[:space:]]*//; s/[[:space:]]*$//'"
+    },
+{
+      "id": "upper-case",
+      "title": "Make it UPPER CASE",
+      "what": "Every letter becomes a capital.",
+      "tool": "tr",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "tr '[:lower:]' '[:upper:]'"
+    },
+{
+      "id": "lower-case",
+      "title": "Make it lower case",
+      "what": "Every capital becomes a small letter.",
+      "tool": "tr",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "tr '[:upper:]' '[:lower:]'"
+    },
+{
+      "id": "drop-blank-lines",
+      "title": "Drop blank lines",
+      "what": "Lines with nothing (or only spaces) on them go.",
+      "tool": "grep",
+      "concept": "regex",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "grep -v '^[[:space:]]*$'"
+    },
+{
+      "id": "lines-between",
+      "title": "Lines between two patterns",
+      "what": "From a line matching the first pattern to one matching the second, both kept.",
+      "tool": "sed",
+      "concept": "regex",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "from",
+          "kind": "text",
+          "label": "From",
+          "default": "BEGIN"
+        },
+        {
+          "id": "to",
+          "kind": "text",
+          "label": "To",
+          "default": "END"
+        }
+      ],
+      "template": "sed -n '/{{from|sedre}}/,/{{to|sedre}}/p'"
+    },
+{
+      "id": "pull-out-matches",
+      "title": "Pull out what matches",
+      "what": "Prints only the part of each line that matches, one per line (an e-mail address, a number...).",
+      "tool": "grep",
+      "concept": "regex",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "pattern",
+          "kind": "text",
+          "label": "Pattern",
+          "default": "[0-9]+",
+          "help": "An extended regular expression."
+        }
+      ],
+      "template": "grep -o -E -- {{pattern}}"
+    },
+{
+      "id": "line-up-columns",
+      "title": "Line up in columns",
+      "what": "Makes a table: the columns line up.",
+      "tool": "column",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "separator",
+          "kind": "text",
+          "label": "Split on",
+          "default": "",
+          "help": "A character such as , (empty: spaces).",
+          "optional": true
+        }
+      ],
+      "template": "column -t {{separator?-s $}}"
+    },
+{
+      "id": "join-lines",
+      "title": "Join into one line",
+      "what": "All the lines become one, with a separator between.",
+      "tool": "paste",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "separator",
+          "kind": "text",
+          "label": "Between them",
+          "default": ","
+        }
+      ],
+      "template": "paste -s -d {{separator}}"
+    },
+{
+      "id": "count-words",
+      "title": "Count words",
+      "what": "How many words came in.",
+      "tool": "wc",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "wc -w"
+    },
+{
+      "id": "count-characters",
+      "title": "Count characters",
+      "what": "How many characters came in (letters, not bytes).",
+      "tool": "wc",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "wc -m"
+    },
+{
+      "id": "one-word-per-line",
+      "title": "One word per line",
+      "what": "Splits the text into words, each on its own line.",
+      "tool": "tr",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "tr -s '[:space:]' '\\n'"
+    },
+{
+      "id": "word-counts",
+      "title": "Most common words",
+      "what": "Counts every word and lists the most common first.",
+      "tool": "sort",
+      "concept": "pipes",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "tr -s '[:space:]' '\\n' | sort | uniq -c | sort -rn"
+    },
+{
+      "id": "unique-in-order",
+      "title": "Drop repeats, keep the order",
+      "what": "Each line once, in the order it first came (sort -u would reorder them).",
+      "tool": "awk",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "awk '!seen[$0]++'"
+    },
+{
+      "id": "longer-than",
+      "title": "Lines longer than",
+      "what": "Keeps the lines with more characters than the number.",
+      "tool": "awk",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "chars",
+          "kind": "number",
+          "label": "Characters",
+          "default": "80"
+        }
+      ],
+      "template": "awk 'length > {{chars|int}}'"
+    },
+{
+      "id": "sum-column",
+      "title": "Add up a column",
+      "what": "The total of one column of numbers.",
+      "tool": "awk",
+      "concept": "variables",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "column",
+          "kind": "number",
+          "label": "Column",
+          "default": "1"
+        },
+        {
+          "id": "separator",
+          "kind": "text",
+          "label": "Split on",
+          "default": "",
+          "help": "Empty: spaces.",
+          "optional": true
+        }
+      ],
+      "template": "awk {{separator?-F $}} '{ s += ${{column|int}} } END { print s }'"
+    },
+{
+      "id": "average-column",
+      "title": "Average of a column",
+      "what": "The mean of one column of numbers.",
+      "tool": "awk",
+      "concept": "variables",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "column",
+          "kind": "number",
+          "label": "Column",
+          "default": "1"
+        },
+        {
+          "id": "separator",
+          "kind": "text",
+          "label": "Split on",
+          "default": "",
+          "help": "Empty: spaces.",
+          "optional": true
+        }
+      ],
+      "template": "awk {{separator?-F $}} '{ s += ${{column|int}}; n++ } END { if (n) print s / n }'"
+    },
+{
+      "id": "add-before",
+      "title": "Add text before each line",
+      "what": "Puts the same text at the start of every line.",
+      "tool": "sed",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "text",
+          "kind": "text",
+          "label": "Text",
+          "default": "> "
+        }
+      ],
+      "template": "sed 's/^/{{text|sedrep}}/'"
+    },
+{
+      "id": "add-after",
+      "title": "Add text after each line",
+      "what": "Puts the same text at the end of every line.",
+      "tool": "sed",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "text",
+          "kind": "text",
+          "label": "Text",
+          "default": ";"
+        }
+      ],
+      "template": "sed 's/$/{{text|sedrep}}/'"
+    },
+{
+      "id": "tabs-to-spaces",
+      "title": "Tabs to spaces",
+      "what": "Each tab becomes spaces, up to the next tab stop.",
+      "tool": "expand",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "width",
+          "kind": "number",
+          "label": "Tab width",
+          "default": "4"
+        }
+      ],
+      "template": "expand -t {{width|int}}"
+    },
+{
+      "id": "windows-line-ends",
+      "title": "Fix Windows line ends",
+      "what": "Drops the \\r that Windows puts at the end of each line.",
+      "tool": "tr",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "tr -d '\\r'"
+    },
+{
+      "id": "change-encoding",
+      "title": "Change the encoding",
+      "what": "Re-writes the text from one character encoding to another (old files are often latin1).",
+      "tool": "iconv",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "from",
+          "kind": "text",
+          "label": "From",
+          "default": "latin1"
+        },
+        {
+          "id": "to",
+          "kind": "text",
+          "label": "To",
+          "default": "utf-8"
+        }
+      ],
+      "template": "iconv -f {{from}} -t {{to}}"
+    },
+{
+      "id": "base64-encode",
+      "title": "Encode as base64",
+      "what": "Turns anything into plain letters and digits, safe to paste.",
+      "tool": "base64",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "base64"
+    },
+{
+      "id": "base64-decode",
+      "title": "Decode base64",
+      "what": "Turns base64 back into what it was.",
+      "tool": "base64",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "base64 -d"
+    },
+{
+      "id": "checksum-text",
+      "title": "Checksum of the text",
+      "what": "A SHA-256 fingerprint: the same text always gives the same one.",
+      "tool": "sha256sum",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "sha256sum"
+    },
+{
+      "id": "human-sizes",
+      "title": "Sizes in K, M, G",
+      "what": "Turns a column of byte counts into 1.2K, 3.4M ...",
+      "tool": "numfmt",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "column",
+          "kind": "number",
+          "label": "Column",
+          "default": "1"
+        }
+      ],
+      "template": "numfmt --to=iec --field={{column|int}} --invalid=ignore"
+    },
+{
+      "id": "random-lines",
+      "title": "Pick some at random",
+      "what": "A few lines chosen at random.",
+      "tool": "shuf",
+      "concept": "",
+      "kind": "filter",
+      "group": "text",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "count",
+          "kind": "number",
+          "label": "How many",
+          "default": "5"
+        }
+      ],
+      "template": "shuf -n {{count|int}}"
+    },
+{
+      "id": "check-each-link",
+      "title": "Check each link",
+      "what": "For every line that is a web address: its HTTP status (200 = fine, 404 = gone).",
+      "tool": "curl",
+      "concept": "loops",
+      "kind": "filter",
+      "group": "network",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "while IFS= read -r url; do\n    printf '%s %s\\n' \"$(curl -o /dev/null -s -L -w '%{http_code}' -- \"$url\")\" \"$url\"\ndone"
+    },
+{
+      "id": "type-text",
+      "title": "Some text you type",
+      "what": "Starts the flow with lines you type here.",
+      "tool": "printf",
+      "concept": "quoting",
+      "kind": "source",
+      "group": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "text",
+          "kind": "text",
+          "label": "Text",
+          "default": "hello world"
+        }
+      ],
+      "template": "printf '%s\\n' {{text}}"
+    },
+{
+      "id": "count-up",
+      "title": "Numbers from ... to",
+      "what": "One number per line, counting up.",
+      "tool": "seq",
+      "concept": "",
+      "kind": "source",
+      "group": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "from",
+          "kind": "number",
+          "label": "From",
+          "default": "1"
+        },
+        {
+          "id": "to",
+          "kind": "number",
+          "label": "To",
+          "default": "10"
+        }
+      ],
+      "template": "seq {{from|int}} {{to|int}}"
+    },
+{
+      "id": "the-date",
+      "title": "Today's date",
+      "what": "The date and time, written the way you choose.",
+      "tool": "date",
+      "concept": "",
+      "kind": "source",
+      "group": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "format",
+          "kind": "text",
+          "label": "Format",
+          "default": "+%Y-%m-%d %H:%M",
+          "help": "+%A is the weekday, +%F the date, +%s seconds since 1970."
+        }
+      ],
+      "template": "date {{format}}"
+    },
+{
+      "id": "web-page",
+      "title": "A web page",
+      "what": "Fetches a page (or any URL) and passes on what it gets.",
+      "tool": "curl",
+      "concept": "streams",
+      "kind": "source",
+      "group": "network",
+      "out": "text",
+      "params": [
+        {
+          "id": "url",
+          "kind": "text",
+          "label": "Address",
+          "default": "https://example.com"
+        }
+      ],
+      "template": "curl -fsSL -- {{url}}"
+    },
+{
+      "id": "web-headers",
+      "title": "A page's headers",
+      "what": "Only the headers a web server sends back: status, type, size, dates.",
+      "tool": "curl",
+      "concept": "",
+      "kind": "source",
+      "group": "network",
+      "out": "text",
+      "params": [
+        {
+          "id": "url",
+          "kind": "text",
+          "label": "Address",
+          "default": "https://example.com"
+        }
+      ],
+      "template": "curl -fsSI -- {{url}}"
+    },
+{
+      "id": "look-up-name",
+      "title": "Look up a name (DNS)",
+      "what": "The addresses a name points to.",
+      "tool": "dig",
+      "concept": "",
+      "kind": "source",
+      "group": "network",
+      "out": "text",
+      "params": [
+        {
+          "id": "name",
+          "kind": "text",
+          "label": "Name",
+          "default": "example.com"
+        }
+      ],
+      "template": "dig +short {{name}}"
+    },
+{
+      "id": "ping-host",
+      "title": "Ping a computer",
+      "what": "Is it there, and how long do answers take?",
+      "tool": "ping",
+      "concept": "",
+      "kind": "source",
+      "group": "network",
+      "out": "text",
+      "params": [
+        {
+          "id": "host",
+          "kind": "text",
+          "label": "Computer",
+          "default": "example.com"
+        },
+        {
+          "id": "count",
+          "kind": "number",
+          "label": "Times",
+          "default": "4"
+        }
+      ],
+      "template": "ping -c {{count|int}} -- {{host}}"
+    },
+{
+      "id": "listening-ports",
+      "title": "Ports that listen here",
+      "what": "The programs waiting for connections on this computer.",
+      "tool": "ss",
+      "concept": "",
+      "kind": "source",
+      "group": "network",
+      "out": "text",
+      "params": [],
+      "template": "ss -tuln"
+    },
+{
+      "id": "running-programs",
+      "title": "Programs running now",
+      "what": "Every process, the busiest first.",
+      "tool": "ps",
+      "concept": "processes",
+      "kind": "source",
+      "group": "system",
+      "out": "text",
+      "params": [],
+      "template": "ps -eo pid,comm,%cpu,%mem --sort=-%cpu"
+    },
+{
+      "id": "disk-space",
+      "title": "Disk space",
+      "what": "How full each disk is.",
+      "tool": "df",
+      "concept": "",
+      "kind": "source",
+      "group": "system",
+      "out": "text",
+      "params": [],
+      "template": "df -h"
+    },
+{
+      "id": "memory-use",
+      "title": "Memory use",
+      "what": "How much memory is used and free.",
+      "tool": "free",
+      "concept": "",
+      "kind": "source",
+      "group": "system",
+      "out": "text",
+      "params": [],
+      "template": "free -h"
+    },
+{
+      "id": "uptime",
+      "title": "How long it has been on",
+      "what": "Up time, and how busy the computer has been.",
+      "tool": "uptime",
+      "concept": "",
+      "kind": "source",
+      "group": "system",
+      "out": "text",
+      "params": [],
+      "template": "uptime"
+    },
+{
+      "id": "todays-log",
+      "title": "Today's system log",
+      "what": "The journal since midnight (one service, if you name it).",
+      "tool": "journalctl",
+      "concept": "timers",
+      "kind": "source",
+      "group": "system",
+      "out": "text",
+      "params": [
+        {
+          "id": "unit",
+          "kind": "text",
+          "label": "Only this service",
+          "default": "",
+          "help": "Like sshd or NetworkManager. Empty: everything.",
+          "optional": true
+        }
+      ],
+      "template": "journalctl --since today --no-pager {{unit?-u $}}"
+    },
+{
+      "id": "failed-services",
+      "title": "Services that failed",
+      "what": "The systemd services that are in a failed state.",
+      "tool": "systemctl",
+      "concept": "timers",
+      "kind": "source",
+      "group": "system",
+      "out": "text",
+      "params": [],
+      "template": "systemctl --failed --no-pager --plain"
+    },
+{
+      "id": "disks",
+      "title": "Disks and their parts",
+      "what": "Each disk, its partitions, sizes and where they are mounted.",
+      "tool": "lsblk",
+      "concept": "",
+      "kind": "source",
+      "group": "system",
+      "out": "text",
+      "params": [],
+      "template": "lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS"
+    },
+{
+      "id": "environment",
+      "title": "The environment",
+      "what": "Every environment variable, sorted.",
+      "tool": "env",
+      "concept": "environment",
+      "kind": "source",
+      "group": "system",
+      "out": "text",
+      "params": [],
+      "template": "env | sort"
+    },
+{
+      "id": "list-folder",
+      "title": "What is in a folder",
+      "what": "The folder's contents with sizes and dates (ls -l).",
+      "tool": "ls",
+      "concept": "paths",
+      "kind": "source",
+      "group": "files",
+      "out": "text",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder",
+          "default": "."
+        }
+      ],
+      "template": "ls -lh -- {{folder}}"
+    },
+{
+      "id": "folder-sizes",
+      "title": "How big each thing in a folder is",
+      "what": "The size of every file and folder inside, biggest first.",
+      "tool": "du",
+      "concept": "globbing",
+      "kind": "source",
+      "group": "files",
+      "out": "text",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder",
+          "default": "."
+        }
+      ],
+      "template": "du -sh -- {{folder}}/* | sort -rh"
+    },
+{
+      "id": "folder-tree",
+      "title": "A folder as a tree",
+      "what": "Everything inside, drawn as a tree.",
+      "tool": "tree",
+      "concept": "",
+      "kind": "source",
+      "group": "files",
+      "out": "text",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder",
+          "default": "."
+        }
+      ],
+      "template": "tree -- {{folder}}"
+    },
+{
+      "id": "mirror-folder",
+      "title": "Copy a folder (only what changed)",
+      "what": "Copies the folder into another, only what is new or changed, and lists what it copied. Never deletes.",
+      "tool": "rsync",
+      "concept": "paths",
+      "kind": "source",
+      "group": "files",
+      "out": "text",
+      "params": [
+        {
+          "id": "from",
+          "kind": "folder",
+          "label": "From",
+          "default": "."
+        },
+        {
+          "id": "to",
+          "kind": "folder",
+          "label": "To",
+          "default": "backup"
+        }
+      ],
+      "template": "rsync -a --itemize-changes -- {{from}}/ {{to}}/"
+    },
+{
+      "id": "changed-lately",
+      "title": "Files changed lately",
+      "what": "The files in a folder changed in the last few days.",
+      "tool": "find",
+      "concept": "",
+      "kind": "source",
+      "group": "files",
+      "out": "files",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder",
+          "default": "."
+        },
+        {
+          "id": "days",
+          "kind": "number",
+          "label": "Days",
+          "default": "7"
+        }
+      ],
+      "template": "find {{folder}} -type f -mtime -{{days|int}}"
+    },
+{
+      "id": "big-files",
+      "title": "Files bigger than",
+      "what": "The files in a folder above a size.",
+      "tool": "find",
+      "concept": "",
+      "kind": "source",
+      "group": "files",
+      "out": "files",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder",
+          "default": "."
+        },
+        {
+          "id": "megabytes",
+          "kind": "number",
+          "label": "Megabytes",
+          "default": "100"
+        }
+      ],
+      "template": "find {{folder}} -type f -size +{{megabytes|int}}M"
+    },
+{
+      "id": "empty-files",
+      "title": "Empty files",
+      "what": "The files in a folder with nothing in them.",
+      "tool": "find",
+      "concept": "",
+      "kind": "source",
+      "group": "files",
+      "out": "files",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder",
+          "default": "."
+        }
+      ],
+      "template": "find {{folder}} -type f -empty"
+    },
+{
+      "id": "files-named",
+      "title": "Files named like",
+      "what": "The files whose name matches a pattern (* is anything).",
+      "tool": "find",
+      "concept": "globbing",
+      "kind": "source",
+      "group": "files",
+      "out": "files",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Folder",
+          "default": "."
+        },
+        {
+          "id": "pattern",
+          "kind": "text",
+          "label": "Name",
+          "default": "*report*"
+        }
+      ],
+      "template": "find {{folder}} -type f -iname {{pattern}}"
+    },
+{
+      "id": "count-files",
+      "title": "Count the files",
+      "what": "How many files came in.",
+      "tool": "wc",
+      "concept": "",
+      "kind": "filter",
+      "group": "files",
+      "in": "files",
+      "out": "text",
+      "params": [],
+      "template": "wc -l"
+    },
+{
+      "id": "files-total-size",
+      "title": "How big they are together",
+      "what": "The total size of all the files.",
+      "tool": "du",
+      "concept": "",
+      "kind": "filter",
+      "group": "files",
+      "in": "files",
+      "out": "text",
+      "params": [],
+      "template": "xargs -r -d '\\n' du -ch -- | tail -n 1"
+    },
+{
+      "id": "largest-first",
+      "title": "Biggest first",
+      "what": "The same files, the biggest first.",
+      "tool": "ls",
+      "concept": "",
+      "kind": "filter",
+      "group": "files",
+      "in": "files",
+      "out": "files",
+      "params": [],
+      "template": "xargs -r -d '\\n' ls -1S --"
+    },
+{
+      "id": "newest-first",
+      "title": "Newest first",
+      "what": "The same files, the most recently changed first.",
+      "tool": "ls",
+      "concept": "",
+      "kind": "filter",
+      "group": "files",
+      "in": "files",
+      "out": "files",
+      "params": [],
+      "template": "xargs -r -d '\\n' ls -1t --"
+    },
+{
+      "id": "only-first-files",
+      "title": "Only the first few",
+      "what": "Keeps the first files and drops the rest.",
+      "tool": "head",
+      "concept": "",
+      "kind": "filter",
+      "group": "files",
+      "in": "files",
+      "out": "files",
+      "params": [
+        {
+          "id": "count",
+          "kind": "number",
+          "label": "How many",
+          "default": "10"
+        }
+      ],
+      "template": "head -n {{count|int}}"
+    },
+{
+      "id": "zip-the-files",
+      "title": "Pack them into a zip",
+      "what": "All the files into one .zip.",
+      "tool": "zip",
+      "concept": "",
+      "kind": "sink",
+      "group": "archives",
+      "in": "files",
+      "params": [
+        {
+          "id": "archive",
+          "kind": "save",
+          "label": "Zip file",
+          "default": "files.zip"
+        }
+      ],
+      "template": "zip -q {{archive}} -@"
+    },
+{
+      "id": "tar-the-files",
+      "title": "Pack them into a .tar.gz",
+      "what": "All the files into one compressed tar archive.",
+      "tool": "tar",
+      "concept": "",
+      "kind": "sink",
+      "group": "archives",
+      "in": "files",
+      "params": [
+        {
+          "id": "archive",
+          "kind": "save",
+          "label": "Archive",
+          "default": "files.tar.gz"
+        }
+      ],
+      "template": "tar -czf {{archive}} -T -"
+    },
+{
+      "id": "join-pdfs",
+      "title": "Join the PDFs into one",
+      "what": "All the PDFs, in the order they come, into one PDF.",
+      "tool": "pdfunite",
+      "concept": "variables",
+      "kind": "sink",
+      "group": "documents",
+      "in": "files",
+      "params": [
+        {
+          "id": "file",
+          "kind": "save",
+          "label": "New PDF",
+          "default": "joined.pdf"
+        }
+      ],
+      "template": "{ mapfile -t pdfs; pdfunite \"${pdfs[@]}\" {{file}}; }"
+    },
+{
+      "id": "contact-sheet",
+      "title": "A contact sheet of the pictures",
+      "what": "All the pictures, small, on one big picture.",
+      "tool": "magick",
+      "concept": "",
+      "kind": "sink",
+      "group": "images",
+      "in": "files",
+      "params": [
+        {
+          "id": "columns",
+          "kind": "number",
+          "label": "Across",
+          "default": "5"
+        },
+        {
+          "id": "file",
+          "kind": "save",
+          "label": "Sheet",
+          "default": "sheet.jpg"
+        }
+      ],
+      "template": "{ mapfile -t pics; magick montage \"${pics[@]}\" -geometry 200x200+4+4 -tile {{columns|int}}x {{file}}; }"
+    },
+{
+      "id": "what-kind",
+      "title": "What kind of file",
+      "what": "Says what is really inside, whatever the name says.",
+      "tool": "file",
+      "concept": "",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "file -- \"$file\""
+    },
+{
+      "id": "checksum-file",
+      "title": "Its checksum",
+      "what": "A SHA-256 fingerprint of the file, to check copies.",
+      "tool": "sha256sum",
+      "concept": "",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "sha256sum -- \"$file\""
+    },
+{
+      "id": "count-words-in",
+      "title": "Count its words",
+      "what": "How many words are in the file.",
+      "tool": "wc",
+      "concept": "",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "wc -w -- \"$file\""
+    },
+{
+      "id": "lower-case-name",
+      "title": "Lower-case its name",
+      "what": "Renames it with small letters only (Photo.JPG -> photo.jpg).",
+      "tool": "mv",
+      "concept": "variables",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "name=${file##*/}\nnew=${file%/*}/${name,,}\n[[ $file == \"$new\" ]] || mv -n -- \"$file\" \"$new\" && file=$new"
+    },
+{
+      "id": "underscores-for-spaces",
+      "title": "Spaces to _ in its name",
+      "what": "Renames it with _ for every space (my file.txt -> my_file.txt).",
+      "tool": "mv",
+      "concept": "variables",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "name=${file##*/}\nnew=${file%/*}/${name// /_}\n[[ $file == \"$new\" ]] || mv -n -- \"$file\" \"$new\" && file=$new"
+    },
+{
+      "id": "add-to-name",
+      "title": "Put text before its name",
+      "what": "Renames it with text in front (a.txt -> old-a.txt).",
+      "tool": "mv",
+      "concept": "variables",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "prefix",
+          "kind": "text",
+          "label": "Text",
+          "default": "old-"
+        }
+      ],
+      "template": "name=${file##*/}\nnew=${file%/*}/{{prefix}}$name\nmv -n -- \"$file\" \"$new\" && file=$new"
+    },
+{
+      "id": "date-in-name",
+      "title": "Put today's date in its name",
+      "what": "Renames it with the date in front (a.txt -> 2026-12-20-a.txt).",
+      "tool": "mv",
+      "concept": "substitution",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "name=${file##*/}\nnew=${file%/*}/$(date +%F)-$name\nmv -n -- \"$file\" \"$new\" && file=$new"
+    },
+{
+      "id": "make-runnable",
+      "title": "Make it runnable",
+      "what": "Lets it run as a program (chmod +x).",
+      "tool": "chmod",
+      "concept": "permissions",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "chmod +x -- \"$file\""
+    },
+{
+      "id": "make-read-only",
+      "title": "Make it read-only",
+      "what": "Nobody can change it until you allow it again (chmod a-w).",
+      "tool": "chmod",
+      "concept": "permissions",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "chmod a-w -- \"$file\""
+    },
+{
+      "id": "touch-now",
+      "title": "Set its time to now",
+      "what": "Marks it as changed just now.",
+      "tool": "touch",
+      "concept": "",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "touch -- \"$file\""
+    },
+{
+      "id": "to-trash",
+      "title": "Move it to the trash",
+      "what": "Into the desktop's trash: it can come back from there.",
+      "tool": "gio",
+      "concept": "",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "gio trash -- \"$file\""
+    },
+{
+      "id": "check-script",
+      "title": "Check the script for mistakes",
+      "what": "shellcheck reads a bash script and names the mistakes in it, with how to fix each.",
+      "tool": "shellcheck",
+      "concept": "",
+      "kind": "step",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "shellcheck -f gcc -- \"$file\""
+    },
+{
+      "id": "gzip-it",
+      "title": "Compress it (.gz)",
+      "what": "Makes file.gz next to it; the file stays.",
+      "tool": "gzip",
+      "concept": "",
+      "kind": "step",
+      "group": "archives",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "gzip -k -n -- \"$file\""
+    },
+{
+      "id": "xz-it",
+      "title": "Compress it hard (.xz)",
+      "what": "Makes file.xz next to it: smaller than gzip, slower; the file stays.",
+      "tool": "xz",
+      "concept": "",
+      "kind": "step",
+      "group": "archives",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "xz -k -- \"$file\""
+    },
+{
+      "id": "zstd-it",
+      "title": "Compress it fast (.zst)",
+      "what": "Makes file.zst next to it: fast and small; the file stays.",
+      "tool": "zstd",
+      "concept": "",
+      "kind": "step",
+      "group": "archives",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "zstd -q -k -- \"$file\""
+    },
+{
+      "id": "gunzip-it",
+      "title": "Unpack a .gz",
+      "what": "Makes the file without .gz next to it; the .gz stays.",
+      "tool": "gzip",
+      "concept": "",
+      "kind": "step",
+      "group": "archives",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "gzip -d -k -- \"$file\""
+    },
+{
+      "id": "unzip-it",
+      "title": "Unpack a zip",
+      "what": "Puts what is in the zip into a folder; never writes over a file.",
+      "tool": "unzip",
+      "concept": "",
+      "kind": "step",
+      "group": "archives",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "unpacked",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}}/\"${name%.*}\" && unzip -q -n \"$file\" -d {{folder}}/\"${name%.*}\""
+    },
+{
+      "id": "untar-it",
+      "title": "Unpack a tar archive",
+      "what": "Puts what is in a .tar / .tar.gz / .tar.xz into a folder.",
+      "tool": "tar",
+      "concept": "",
+      "kind": "step",
+      "group": "archives",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "unpacked",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && tar -xf \"$file\" -C {{folder}}"
+    },
+{
+      "id": "add-to-zip",
+      "title": "Add it to a zip",
+      "what": "Puts it into one zip, with the others.",
+      "tool": "zip",
+      "concept": "",
+      "kind": "step",
+      "group": "archives",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "archive",
+          "kind": "save",
+          "label": "Zip file",
+          "default": "files.zip"
+        }
+      ],
+      "template": "zip -q -j {{archive}} \"$file\""
+    },
+{
+      "id": "if-changed-lately",
+      "title": "If it changed lately",
+      "what": "Yes when it changed in the last few days.",
+      "tool": "find",
+      "concept": "substitution",
+      "kind": "test",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "days",
+          "kind": "number",
+          "label": "Days",
+          "default": "7"
+        }
+      ],
+      "template": "[[ -n $(find \"$file\" -mtime -{{days|int}}) ]]"
+    },
+{
+      "id": "if-empty",
+      "title": "If it is empty",
+      "what": "Yes when the file has nothing in it.",
+      "tool": "",
+      "concept": "loops",
+      "kind": "test",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "[[ ! -s $file ]]"
+    },
+{
+      "id": "if-name-has",
+      "title": "If its name has",
+      "what": "Yes when the file's name has the text in it.",
+      "tool": "",
+      "concept": "globbing",
+      "kind": "test",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "text",
+          "kind": "text",
+          "label": "Text",
+          "default": "draft"
+        }
+      ],
+      "template": "[[ ${file##*/} == *{{text}}* ]]"
+    },
+{
+      "id": "if-kind-is",
+      "title": "If it is a kind of file",
+      "what": "Yes when its contents are that kind: image, video, audio, pdf, text ... (whatever its name says).",
+      "tool": "file",
+      "concept": "pipes",
+      "kind": "test",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "kind",
+          "kind": "text",
+          "label": "Kind",
+          "default": "image"
+        }
+      ],
+      "template": "file -b --mime-type -- \"$file\" | grep -q -- {{kind}}"
+    },
+{
+      "id": "if-runnable",
+      "title": "If it can run",
+      "what": "Yes when it is a program you may run.",
+      "tool": "",
+      "concept": "permissions",
+      "kind": "test",
+      "group": "files",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "[[ -x $file ]]"
+    },
+{
+      "id": "make-gif",
+      "title": "Make a GIF of it",
+      "what": "A short animated GIF from the video, small and few frames a second.",
+      "tool": "ffmpeg",
+      "concept": "",
+      "kind": "step",
+      "group": "media",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "fps",
+          "kind": "number",
+          "label": "Frames a second",
+          "default": "10"
+        },
+        {
+          "id": "width",
+          "kind": "number",
+          "label": "Width",
+          "default": "480"
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "gifs",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && ffmpeg -nostdin -loglevel error -n -i \"$file\" -vf \"fps={{fps|int}},scale={{width|int}}:-1\" {{folder}}/\"${name%.*}\".gif"
+    },
+{
+      "id": "video-frames",
+      "title": "Take a picture every few seconds",
+      "what": "Saves a still from the video every few seconds.",
+      "tool": "ffmpeg",
+      "concept": "",
+      "kind": "step",
+      "group": "media",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "seconds",
+          "kind": "number",
+          "label": "Every (seconds)",
+          "default": "10"
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "frames",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && ffmpeg -nostdin -loglevel error -n -i \"$file\" -vf fps=1/{{seconds|int}} {{folder}}/\"${name%.*}\"-%03d.png"
+    },
+{
+      "id": "video-thumbnail",
+      "title": "One picture from it",
+      "what": "A single still from the video, at a time you pick.",
+      "tool": "ffmpeg",
+      "concept": "",
+      "kind": "step",
+      "group": "media",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "at",
+          "kind": "text",
+          "label": "At",
+          "default": "00:00:01"
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "thumbnails",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && ffmpeg -nostdin -loglevel error -n -ss {{at}} -i \"$file\" -frames:v 1 {{folder}}/\"${name%.*}\".jpg"
+    },
+{
+      "id": "even-loudness",
+      "title": "Even out the loudness",
+      "what": "Makes quiet and loud files sound about as loud (EBU R128).",
+      "tool": "ffmpeg",
+      "concept": "",
+      "kind": "step",
+      "group": "media",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "even",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && ffmpeg -nostdin -loglevel error -n -i \"$file\" -af loudnorm -c:v copy {{folder}}/\"${file##*/}\""
+    },
+{
+      "id": "drop-sound",
+      "title": "Take the sound out",
+      "what": "The same video, silent; the picture is copied, not re-encoded.",
+      "tool": "ffmpeg",
+      "concept": "",
+      "kind": "step",
+      "group": "media",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "silent",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && ffmpeg -nostdin -loglevel error -n -i \"$file\" -an -c:v copy {{folder}}/\"${file##*/}\""
+    },
+{
+      "id": "turn-video",
+      "title": "Turn the video",
+      "what": "Turns the picture a quarter: 1 = right, 2 = left.",
+      "tool": "ffmpeg",
+      "concept": "",
+      "kind": "step",
+      "group": "media",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "way",
+          "kind": "number",
+          "label": "Way",
+          "default": "1",
+          "help": "1 turns it right, 2 left."
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "turned",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && ffmpeg -nostdin -loglevel error -n -i \"$file\" -vf transpose={{way|int}} -c:a copy {{folder}}/\"${file##*/}\""
+    },
+{
+      "id": "how-long",
+      "title": "How long it lasts",
+      "what": "Its length in seconds.",
+      "tool": "ffmpeg",
+      "concept": "",
+      "kind": "step",
+      "group": "media",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "printf '%s\\t' \"$file\"\nffprobe -v error -show_entries format=duration -of csv=p=0 \"$file\""
+    },
+{
+      "id": "picture-size-video",
+      "title": "Its picture size",
+      "what": "Width x height of the video.",
+      "tool": "ffmpeg",
+      "concept": "",
+      "kind": "step",
+      "group": "media",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "printf '%s\\t' \"$file\"\nffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 \"$file\""
+    },
+{
+      "id": "trim-silence",
+      "title": "Cut the silence off the ends",
+      "what": "Drops the quiet at the start and the end of a recording.",
+      "tool": "sox",
+      "concept": "",
+      "kind": "step",
+      "group": "media",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "trimmed",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && sox \"$file\" {{folder}}/\"${file##*/}\" silence 1 0.1 1% reverse silence 1 0.1 1% reverse"
+    },
+{
+      "id": "download-links-video",
+      "title": "Download each video link",
+      "what": "yt-dlp fetches the video at every address that comes in.",
+      "tool": "yt-dlp",
+      "concept": "",
+      "kind": "sink",
+      "group": "media",
+      "in": "text",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "downloads",
+          "help": "Where the videos go."
+        }
+      ],
+      "template": "yt-dlp -q --no-progress -P {{folder}} -a -"
+    },
+{
+      "id": "download-links",
+      "title": "Download each link",
+      "what": "wget fetches every address that comes in; files already there are kept.",
+      "tool": "wget",
+      "concept": "",
+      "kind": "sink",
+      "group": "network",
+      "in": "text",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "downloads",
+          "help": "Where the files go."
+        }
+      ],
+      "template": "wget -q -nc -P {{folder}} -i -"
+    },
+{
+      "id": "thumbnail",
+      "title": "Make a small copy",
+      "what": "A small version that keeps the shape, without the photo's metadata.",
+      "tool": "magick",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "size",
+          "kind": "text",
+          "label": "Fit in",
+          "default": "320x320",
+          "help": "Width x height."
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "thumbs",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && magick \"$file\" -thumbnail {{size}} {{folder}}/\"${file##*/}\""
+    },
+{
+      "id": "turn-picture",
+      "title": "Turn the picture",
+      "what": "Turns it by degrees (90 = a quarter to the right).",
+      "tool": "magick",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "degrees",
+          "kind": "number",
+          "label": "Degrees",
+          "default": "90"
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "turned",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && magick \"$file\" -rotate {{degrees|int}} {{folder}}/\"${file##*/}\""
+    },
+{
+      "id": "straighten-photo",
+      "title": "Stand photos up straight",
+      "what": "Turns each photo the way the camera says it was held.",
+      "tool": "magick",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "upright",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && magick \"$file\" -auto-orient {{folder}}/\"${file##*/}\""
+    },
+{
+      "id": "grey-picture",
+      "title": "Make it black and white",
+      "what": "The same picture in shades of grey.",
+      "tool": "magick",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "grey",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && magick \"$file\" -colorspace Gray {{folder}}/\"${file##*/}\""
+    },
+{
+      "id": "label-picture",
+      "title": "Write text on it",
+      "what": "Puts your text in the bottom right corner.",
+      "tool": "magick",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "text",
+          "kind": "text",
+          "label": "Text",
+          "default": "(c) me"
+        },
+        {
+          "id": "size",
+          "kind": "number",
+          "label": "Text size",
+          "default": "36"
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "labelled",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && magick \"$file\" -gravity southeast -pointsize {{size|int}} -fill white -stroke black -annotate +12+12 {{text}} {{folder}}/\"${file##*/}\""
+    },
+{
+      "id": "picture-size",
+      "title": "Its size in pixels",
+      "what": "Width x height.",
+      "tool": "magick",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "magick identify -format '%f %wx%h\\n' \"$file\"[0]"
+    },
+{
+      "id": "if-wider-than",
+      "title": "If it is wider than",
+      "what": "Yes when the picture is wider than the number of pixels.",
+      "tool": "magick",
+      "concept": "substitution",
+      "kind": "test",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "pixels",
+          "kind": "number",
+          "label": "Pixels",
+          "default": "1920"
+        }
+      ],
+      "template": "(( $(magick identify -format %w \"$file\"[0]) > {{pixels|int}} ))"
+    },
+{
+      "id": "smaller-jpeg",
+      "title": "Make the JPEG smaller",
+      "what": "Squeezes a JPEG, at a quality you choose; the copy goes in a folder.",
+      "tool": "jpegoptim",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "quality",
+          "kind": "number",
+          "label": "Quality",
+          "default": "85"
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "smaller",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && jpegoptim -q --max={{quality|int}} -d {{folder}} -- \"$file\""
+    },
+{
+      "id": "smaller-png",
+      "title": "Make the PNG smaller",
+      "what": "Squeezes a PNG without losing anything.",
+      "tool": "optipng",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "smaller",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && optipng -quiet -o2 -out {{folder}}/\"${file##*/}\" \"$file\""
+    },
+{
+      "id": "to-webp",
+      "title": "Save it as WebP",
+      "what": "WebP pictures are much smaller than JPEG and PNG.",
+      "tool": "cwebp",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "quality",
+          "kind": "number",
+          "label": "Quality",
+          "default": "80"
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "webp",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && cwebp -quiet -q {{quality|int}} \"$file\" -o {{folder}}/\"${name%.*}\".webp"
+    },
+{
+      "id": "no-photo-metadata",
+      "title": "Take out the photo's metadata",
+      "what": "A copy without camera, place (GPS) and date tags.",
+      "tool": "exiftool",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "clean",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && exiftool -q -all= -o {{folder}}/ \"$file\""
+    },
+{
+      "id": "when-taken",
+      "title": "When it was taken",
+      "what": "The date the camera wrote into the photo.",
+      "tool": "exiftool",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "printf '%s\\t' \"$file\"\nexiftool -s3 -DateTimeOriginal -- \"$file\""
+    },
+{
+      "id": "read-picture-text",
+      "title": "Read the text in it (OCR)",
+      "what": "tesseract reads the words in a picture or a scan.",
+      "tool": "tesseract",
+      "concept": "",
+      "kind": "step",
+      "group": "images",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "language",
+          "kind": "text",
+          "label": "Language",
+          "default": "eng",
+          "help": "eng, deu, fra ... (its language pack must be installed)."
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "text",
+          "help": "Where the .txt files go."
+        }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && tesseract \"$file\" {{folder}}/\"${name%.*}\" -l {{language}} 2>/dev/null"
+    },
+{
+      "id": "qr-code",
+      "title": "Make a QR code of it",
+      "what": "The text that comes in, as a QR code picture.",
+      "tool": "qrencode",
+      "concept": "",
+      "kind": "sink",
+      "group": "images",
+      "in": "text",
+      "params": [
+        {
+          "id": "file",
+          "kind": "save",
+          "label": "Picture",
+          "default": "qr.png"
+        }
+      ],
+      "template": "qrencode -o {{file}}"
+    },
+{
+      "id": "pdf-to-text",
+      "title": "Text out of the PDF",
+      "what": "The PDF's text into a .txt file, laid out like the page.",
+      "tool": "pdftotext",
+      "concept": "",
+      "kind": "step",
+      "group": "documents",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "text",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && pdftotext -layout \"$file\" {{folder}}/\"${name%.*}\".txt"
+    },
+{
+      "id": "pdf-pages",
+      "title": "How many pages",
+      "what": "The number of pages in the PDF.",
+      "tool": "pdfinfo",
+      "concept": "pipes",
+      "kind": "step",
+      "group": "documents",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "printf '%s\\t' \"$file\"\npdfinfo \"$file\" | awk '/^Pages:/ { print $2 }'"
+    },
+{
+      "id": "pdf-to-pictures",
+      "title": "Each page as a picture",
+      "what": "Every page of the PDF as a PNG.",
+      "tool": "pdftoppm",
+      "concept": "",
+      "kind": "step",
+      "group": "documents",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "dpi",
+          "kind": "number",
+          "label": "Dots per inch",
+          "default": "150"
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "pages",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && pdftoppm -r {{dpi|int}} -png \"$file\" {{folder}}/\"${name%.*}\""
+    },
+{
+      "id": "split-pdf",
+      "title": "Split it into pages",
+      "what": "One PDF per page.",
+      "tool": "qpdf",
+      "concept": "",
+      "kind": "step",
+      "group": "documents",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "pages",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && qpdf --split-pages \"$file\" {{folder}}/\"${name%.*}\"-%d.pdf"
+    },
+{
+      "id": "turn-pdf",
+      "title": "Turn the pages",
+      "what": "Turns every page (90 = a quarter to the right).",
+      "tool": "qpdf",
+      "concept": "",
+      "kind": "step",
+      "group": "documents",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "degrees",
+          "kind": "number",
+          "label": "Degrees",
+          "default": "90"
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "turned",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && qpdf \"$file\" --rotate=+{{degrees|int}} {{folder}}/\"${file##*/}\""
+    },
+{
+      "id": "tidy-pdf",
+      "title": "Make the PDF smaller",
+      "what": "Re-packs the PDF's insides more tightly (scans shrink little).",
+      "tool": "qpdf",
+      "concept": "",
+      "kind": "step",
+      "group": "documents",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "smaller",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && qpdf --compress-streams=y --object-streams=generate --recompress-flate \"$file\" {{folder}}/\"${file##*/}\""
+    },
+{
+      "id": "if-pdf-has-text",
+      "title": "If the PDF has text",
+      "what": "Yes when the PDF has real text in it; no when it is only scanned pictures.",
+      "tool": "pdftotext",
+      "concept": "substitution",
+      "kind": "test",
+      "group": "documents",
+      "in": "file",
+      "out": "file",
+      "params": [],
+      "template": "[[ -n $(pdftotext -l 2 \"$file\" - 2>/dev/null | tr -d '[:space:]') ]]"
+    },
+{
+      "id": "office-to-pdf",
+      "title": "Office file to PDF",
+      "what": "Word, Excel, PowerPoint and LibreOffice files saved as PDF, no window opened.",
+      "tool": "libreoffice",
+      "concept": "",
+      "kind": "step",
+      "group": "documents",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "pdf",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "mkdir -p -- {{folder}} && libreoffice --headless --convert-to pdf --outdir {{folder}} \"$file\" >/dev/null"
+    },
+{
+      "id": "convert-document",
+      "title": "Turn the document into",
+      "what": "pandoc converts between Markdown, Word (docx), HTML, EPUB, ODT, plain text ...",
+      "tool": "pandoc",
+      "concept": "",
+      "kind": "step",
+      "group": "documents",
+      "in": "file",
+      "out": "file",
+      "params": [
+        {
+          "id": "to",
+          "kind": "text",
+          "label": "Ending",
+          "default": "html",
+          "help": "html, docx, odt, epub, md, txt."
+        },
+        {
+          "id": "folder",
+          "kind": "folder",
+          "label": "Into folder",
+          "default": "converted",
+          "help": "Where they go; made if it is not there."
+        }
+      ],
+      "template": "name=${file##*/}\nmkdir -p -- {{folder}} && pandoc -s \"$file\" -o {{folder}}/\"${name%.*}\".{{to}}"
+    },
+{
+      "id": "json-pretty",
+      "title": "Tidy JSON",
+      "what": "Indents JSON so a person can read it (and checks it is JSON at all).",
+      "tool": "jq",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "jq ."
+    },
+{
+      "id": "json-field",
+      "title": "A field out of JSON",
+      "what": "Pulls a value out: .name, .items[].id, .[0] ...",
+      "tool": "jq",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "path",
+          "kind": "text",
+          "label": "Path",
+          "default": ".name",
+          "help": "jq's path: .a.b, .list[].name, .[0]."
+        }
+      ],
+      "template": "jq -r {{path}}"
+    },
+{
+      "id": "json-each",
+      "title": "JSON list to lines",
+      "what": "Each item of a JSON list on its own line.",
+      "tool": "jq",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "jq -c '.[]'"
+    },
+{
+      "id": "csv-columns",
+      "title": "CSV: keep columns",
+      "what": "Keeps the named columns of a CSV (by header, not by number).",
+      "tool": "miller",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "fields",
+          "kind": "text",
+          "label": "Columns",
+          "default": "name,city",
+          "help": "Header names, with commas."
+        }
+      ],
+      "template": "mlr --icsv --ocsv cut -o -f {{fields}}"
+    },
+{
+      "id": "csv-sort",
+      "title": "CSV: sort by a column",
+      "what": "Sorts the rows by one column.",
+      "tool": "miller",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "field",
+          "kind": "text",
+          "label": "Column",
+          "default": "name"
+        },
+        {
+          "id": "how",
+          "kind": "text",
+          "label": "How",
+          "default": "-f",
+          "help": "-f A to Z, -r Z to A, -nf smallest first, -nr biggest first."
+        }
+      ],
+      "template": "mlr --icsv --ocsv sort {{how}} {{field}}"
+    },
+{
+      "id": "csv-where",
+      "title": "CSV: rows where",
+      "what": "Keeps the rows where a condition holds, like $qty > 5 or $city == \"Oslo\".",
+      "tool": "miller",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "condition",
+          "kind": "text",
+          "label": "Condition",
+          "default": "$qty > 5"
+        }
+      ],
+      "template": "mlr --icsv --ocsv filter {{condition}}"
+    },
+{
+      "id": "csv-table",
+      "title": "CSV as a table",
+      "what": "Shows a CSV lined up, for reading.",
+      "tool": "miller",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "mlr --icsv --opprint cat"
+    },
+{
+      "id": "csv-to-json",
+      "title": "CSV to JSON",
+      "what": "Each row becomes a JSON object, named by the header.",
+      "tool": "miller",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "mlr --icsv --ojson cat"
+    },
+{
+      "id": "json-to-csv",
+      "title": "JSON to CSV",
+      "what": "A JSON list of objects becomes a CSV with a header.",
+      "tool": "miller",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "mlr --ijson --ocsv cat"
+    },
+{
+      "id": "csv-stats",
+      "title": "CSV: min, max, mean",
+      "what": "Sums up a column of numbers.",
+      "tool": "miller",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "field",
+          "kind": "text",
+          "label": "Column",
+          "default": "qty"
+        }
+      ],
+      "template": "mlr --icsv --opprint stats1 -a count,min,max,mean,sum -f {{field}}"
+    },
+{
+      "id": "xml-pretty",
+      "title": "Tidy XML",
+      "what": "Indents XML so a person can read it (and checks it).",
+      "tool": "xmllint",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [],
+      "template": "xmllint --format -"
+    },
+{
+      "id": "xml-pick",
+      "title": "Pick out of XML",
+      "what": "What an XPath finds: //title, //item/@id ...",
+      "tool": "xmllint",
+      "concept": "",
+      "kind": "filter",
+      "group": "data",
+      "in": "text",
+      "out": "text",
+      "params": [
+        {
+          "id": "path",
+          "kind": "text",
+          "label": "XPath",
+          "default": "//title"
+        }
+      ],
+      "template": "xmllint --xpath {{path}} -"
+    },
+{
+      "id": "notify",
+      "title": "Show it as a notification",
+      "what": "What comes in pops up on the desktop.",
+      "tool": "notify-send",
+      "concept": "substitution",
+      "kind": "sink",
+      "group": "system",
+      "in": "text",
+      "params": [
+        {
+          "id": "title",
+          "kind": "text",
+          "label": "Title",
+          "default": "Mage"
+        }
+      ],
+      "template": "notify-send {{title}} \"$(cat)\""
     }
   ]
 }

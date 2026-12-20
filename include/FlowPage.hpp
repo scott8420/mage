@@ -25,6 +25,7 @@
 // the flow's pipeline through Data flow (PipeView) in the sandbox and paints
 // each stage's output on the box it belongs to.
 #include "widgets/Widgets.hpp"
+#include <gtkmm/searchentry.h>
 #include "core/Undo.hpp"
 #include "model/Flow.hpp"
 #include "model/Inventory.hpp"
@@ -60,6 +61,7 @@ public:
     ~FlowPage() override;
 
     void set_library(const model::NodeLibrary* lib);   // kept by pointer
+    void set_box_problems(const std::string& text);    // s022: your box files that did not load
     void set_examples(std::vector<model::Flow> examples);   // F5: the Examples menu
     // F6: a flow made elsewhere (a script's pipeline, a recipe); asks to save
     // the current one first. `note` shows under the diagram.
@@ -200,7 +202,9 @@ private:
     std::vector<PaletteRow> m_palette_rows;
 
     widgets::Box            m_palette{"shell.flow.palette", Gtk::Orientation::VERTICAL, 2};   // s018b: a disclosure per kind
-    std::set<std::string>   m_palette_open{"Start with", "Then"};
+    std::set<std::string>   m_palette_open;   // s022: open groups, by id (all closed at first: the groups are the menu)
+    Gtk::SearchEntry*       m_palette_search = nullptr;       // s022
+    Gtk::Label*             m_box_problems = nullptr;         // s022
     widgets::Entry          m_title;
     widgets::Label          m_file;
     widgets::Button         m_new, m_open, m_save, m_save_as;

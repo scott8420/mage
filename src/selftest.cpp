@@ -1673,7 +1673,8 @@ int main() {
                 if (d.id == "files-of-type") v["types"] = "mp4 .MKV *.txt";   // types are letters only (tested below)
                 std::vector<std::pair<std::string, m::Values>> boxes;
                 const bool looped = d.kind == m::NodeKind::Step || d.kind == m::NodeKind::Test;
-                if (d.kind == m::NodeKind::Each || looped) boxes.push_back({"files-of-type", {{"folder", hostile}}});
+                if (d.kind == m::NodeKind::Each || looped || (d.kind != m::NodeKind::Source && d.in == m::WireKind::Files))
+                    boxes.push_back({"files-of-type", {{"folder", hostile}}});
                 else if (d.kind != m::NodeKind::Source) boxes.push_back({"read-file", {{"file", hostile}}});
                 if (looped) boxes.push_back({"for-each-file", {}});
                 boxes.push_back({d.id, v});
@@ -1685,6 +1686,179 @@ int main() {
                 if (std::system(("bash -n '" + f.string() + "' 2>/dev/null").c_str()) != 0) { every = false; bad = d.id; }
             }
             check("flow: every box compiles from hostile inputs, and bash -n accepts it", every, bad);
+
+            // s022: the new boxes do what their titles say -- run for real where the program is here.
+            {
+                const auto have = [](const std::string& cmd) {
+                    return std::system(("command -v '" + cmd + "' >/dev/null 2>&1").c_str()) == 0;
+                };
+                const auto cmd_of = [&](const m::NodeDef& d) {
+                    if (d.tool.empty()) return std::string("bash");
+                    if (const auto* t = cat->tool(d.tool); t && !t->commands.empty()) return t->commands.front();
+                    return d.tool;
+                };
+                const auto rd = base / "runs";
+                fs::create_directories(rd);
+                int ran = 0, skipped = 0;
+                std::string wrong;
+                struct Case { const char* box; m::Values v; std::string in, want; bool contains = false; };
+                const std::vector<Case> cases = {
+                    {"number-lines", {}, "a\nb\n", "     1\ta\n     2\tb\n"},
+                    {"reverse-lines", {}, "a\nb\nc\n", "c\nb\na\n"},
+                    {"wrap-lines", {{"width", "5"}}, "aaa bbb ccc\n", "aaa \nbbb \nccc\n"},
+                    {"squeeze-spaces", {}, "a   b\n", "a b\n"},
+                    {"trim-spaces", {}, "  a b \t\n", "a b\n"},
+                    {"upper-case", {}, "abC\n", "ABC\n"},
+                    {"lower-case", {}, "AbC\n", "abc\n"},
+                    {"drop-blank-lines", {}, "a\n\n  \nb\n", "a\nb\n"},
+                    {"lines-between", {{"from", "B"}, {"to", "E"}}, "x\nB\ny\nE\nz\n", "B\ny\nE\n"},
+                    {"pull-out-matches", {{"pattern", "[0-9]+"}}, "a12b3\n", "12\n3\n"},
+                    {"line-up-columns", {{"separator", ","}}, "a,bb\nccc,d\n", "a    bb\nccc  d\n"},
+                    {"join-lines", {{"separator", ","}}, "a\nb\n", "a,b\n"},
+                    {"count-words", {}, "a b\nc\n", "3\n"},
+                    {"count-characters", {}, "ab\n", "3\n"},
+                    {"one-word-per-line", {}, "a b\nc\n", "a\nb\nc\n"},
+                    {"word-counts", {}, "b a b\n", "      2 b\n      1 a\n"},
+                    {"unique-in-order", {}, "b\na\nb\n", "b\na\n"},
+                    {"longer-than", {{"chars", "2"}}, "a\nabc\n", "abc\n"},
+                    {"sum-column", {{"column", "2"}, {"separator", ","}}, "x,2\ny,3\n", "5\n"},
+                    {"average-column", {{"column", "2"}, {"separator", ","}}, "x,2\ny,3\n", "2.5\n"},
+                    {"add-before", {{"text", "> /&\\"}}, "a\n", "> /&\\a\n"},
+                    {"add-after", {{"text", ";"}}, "a\n", "a;\n"},
+                    {"tabs-to-spaces", {{"width", "4"}}, "a\tb\n", "a   b\n"},
+                    {"windows-line-ends", {}, "a\r\nb\r\n", "a\nb\n"},
+                    {"change-encoding", {{"from", "latin1"}, {"to", "utf-8"}}, "\xe9\n", "\xc3\xa9\n"},
+                    {"base64-encode", {}, "hi\n", "aGkK\n"},
+                    {"base64-decode", {}, "aGkK\n", "hi\n"},
+                    {"checksum-text", {}, "hi\n", "98ea6e4f216f2fb4b69fff9b3a44842c38686ca685f3f55dc48c5d3fb1107be4  -\n"},
+                    {"human-sizes", {{"column", "1"}}, "2048\n", "2.0K\n"},
+                    {"random-lines", {{"count", "1"}}, "only\n", "only\n"},
+                    {"json-pretty", {}, "{\"a\":1}", "{\n  \"a\": 1\n}\n"},
+                    {"json-field", {{"path", ".a"}}, "{\"a\":\"x y\"}", "x y\n"},
+                    {"json-each", {}, "[1,{\"b\":2}]", "1\n{\"b\":2}\n"},
+                    {"csv-columns", {{"fields", "b"}}, "a,b\n1,2\n", "b\n2\n"},
+                    {"csv-sort", {{"field", "a"}, {"how", "-nr"}}, "a\n1\n3\n2\n", "a\n3\n2\n1\n"},
+                    {"csv-where", {{"condition", "$a > 1"}}, "a\n1\n3\n", "a\n3\n"},
+                    {"csv-to-json", {}, "a\n1\n", "\"a\": 1", true},
+                    {"json-to-csv", {}, "[{\"a\":1},{\"a\":2}]", "a\n1\n2\n"},
+                    {"csv-stats", {{"field", "a"}}, "a\n1\n3\n", "a_mean", true},
+                    {"xml-pretty", {}, "<r><t>hi</t></r>", "  <t>hi</t>\n", true},
+                    {"xml-pick", {{"path", "//t/text()"}}, "<r><t>hi</t></r>", "hi", true},
+                };
+                for (const auto& c : cases) {
+                    const auto* d = lib->find(c.box);
+                    if (!d) { wrong += std::string(c.box) + ": no such box\n"; continue; }
+                    if (!have(cmd_of(*d))) { ++skipped; continue; }
+                    std::ofstream(rd / "in.txt", std::ios::binary) << c.in;
+                    std::string e;
+                    const auto sc = m::flow_script(m::make_chain(*lib, "t", {{"read-file", {{"file", "in.txt"}}}, {c.box, c.v}}), *lib, e);
+                    if (!sc) { wrong += std::string(c.box) + ": " + e + "\n"; continue; }
+                    std::ofstream(rd / "t.sh") << *sc;
+                    std::string out;
+                    if (FILE* pp = popen(("cd '" + rd.string() + "' && LC_ALL=C.UTF-8 bash t.sh 2>&1").c_str(), "r")) {
+                        char buf[512];
+                        for (std::size_t n; (n = fread(buf, 1, sizeof buf, pp)) > 0;) out.append(buf, n);
+                        pclose(pp);
+                    }
+                    ++ran;
+                    if (c.contains ? out.find(c.want) == std::string::npos : out != c.want)
+                        wrong += std::string(c.box) + ": got [" + out + "] want [" + c.want + "]\n";
+                }
+                check("flow (s022): " + std::to_string(ran) + " new text and data boxes give what they say (" +
+                          std::to_string(skipped) + " skipped: program not here)",
+                      wrong.empty() && ran >= 20, wrong);
+
+                // Boxes that work on files: a folder of two files, the box after Files of a type
+                // (and For each, for the per-file ones); then look at what it did.
+                struct FileCase {
+                    const char* box; m::Values v;
+                    std::function<std::string(const fs::path&, const std::string&)> judge;   // "" = fine
+                };
+                const auto exists = [](const fs::path& p) { return fs::exists(p) ? std::string() : p.filename().string() + " is not there"; };
+                const std::vector<FileCase> fcases = {
+                    {"lower-case-name", {}, [&](const fs::path& d, const std::string&) { return exists(d / "in" / "photo one.txt"); }},
+                    {"underscores-for-spaces", {}, [&](const fs::path& d, const std::string&) { return exists(d / "in" / "Photo_One.TXT"); }},
+                    {"add-to-name", {{"prefix", "old-"}}, [&](const fs::path& d, const std::string&) { return exists(d / "in" / "old-b.txt"); }},
+                    {"date-in-name", {}, [&](const fs::path& d, const std::string&) {
+                         for (const auto& f : fs::directory_iterator(d / "in")) if (f.path().filename().string().ends_with("-b.txt")) return std::string();
+                         return std::string("no dated name"); }},
+                    {"gzip-it", {}, [&](const fs::path& d, const std::string&) { return exists(d / "in" / "b.txt.gz") + exists(d / "in" / "b.txt"); }},
+                    {"xz-it", {}, [&](const fs::path& d, const std::string&) { return exists(d / "in" / "b.txt.xz"); }},
+                    {"zstd-it", {}, [&](const fs::path& d, const std::string&) { return exists(d / "in" / "b.txt.zst"); }},
+                    {"what-kind", {}, [&](const fs::path&, const std::string& o) { return o.find("text") != std::string::npos ? "" : "no kind: " + o; }},
+                    {"checksum-file", {}, [&](const fs::path&, const std::string& o) {
+                         return o.find("edeaaff3f1774ad2888673770c6d64097e391bc362d7d6fb34982ddf0efd18cb") != std::string::npos ? "" : o; }},
+                    {"count-words-in", {}, [&](const fs::path&, const std::string& o) { return o.find("1 ./in/b.txt") != std::string::npos ? "" : o; }},
+                    {"make-runnable", {}, [&](const fs::path& d, const std::string&) {
+                         return (fs::status(d / "in" / "b.txt").permissions() & fs::perms::owner_exec) != fs::perms::none ? "" : "not runnable"; }},
+                    {"count-files", {}, [&](const fs::path&, const std::string& o) { return o == "2\n" ? "" : o; }},
+                    {"only-first-files", {{"count", "1"}}, [&](const fs::path&, const std::string& o) {
+                         return std::count(o.begin(), o.end(), '\n') == 1 ? "" : o; }},
+                    {"zip-the-files", {{"archive", "all.zip"}}, [&](const fs::path& d, const std::string&) { return exists(d / "all.zip"); }},
+                    {"tar-the-files", {{"archive", "all.tar.gz"}}, [&](const fs::path& d, const std::string&) { return exists(d / "all.tar.gz"); }},
+                    {"add-to-zip", {{"archive", "one.zip"}}, [&](const fs::path& d, const std::string&) { return exists(d / "one.zip"); }},
+                };
+                int fran = 0;
+                std::string fwrong;
+                for (const auto& c : fcases) {
+                    const auto* d = lib->find(c.box);
+                    if (!d) { fwrong += std::string(c.box) + ": no such box\n"; continue; }
+                    if (!have(cmd_of(*d))) continue;
+                    const auto wd = rd / c.box;
+                    fs::remove_all(wd);
+                    fs::create_directories(wd / "in");
+                    std::ofstream(wd / "in" / "Photo One.TXT") << "a picture\n";
+                    std::ofstream(wd / "in" / "b.txt") << "abc\n";
+                    std::vector<std::pair<std::string, m::Values>> chain{{"files-of-type", {{"folder", "./in"}, {"types", "txt"}}}};
+                    if (d->kind == m::NodeKind::Step || d->kind == m::NodeKind::Test) chain.push_back({"for-each-file", {}});
+                    chain.push_back({c.box, c.v});
+                    std::string e;
+                    const auto sc = m::flow_script(m::make_chain(*lib, "t", chain), *lib, e);
+                    if (!sc) { fwrong += std::string(c.box) + ": " + e + "\n"; continue; }
+                    std::ofstream(wd / "t.sh") << *sc;
+                    std::string out;
+                    if (FILE* pp = popen(("cd '" + wd.string() + "' && bash t.sh 2>&1 | sort").c_str(), "r")) {
+                        char buf[512];
+                        for (std::size_t n; (n = fread(buf, 1, sizeof buf, pp)) > 0;) out.append(buf, n);
+                        pclose(pp);
+                    }
+                    ++fran;
+                    if (const std::string why = c.judge(wd, out); !why.empty()) fwrong += std::string(c.box) + ": " + why + "\n";
+                }
+                check("flow (s022): " + std::to_string(fran) + " new file boxes do what they say (rename, compress, pack, count)",
+                      fwrong.empty() && fran >= 10, fwrong);
+
+                // Groups, search, your own boxes.
+                bool grouped = true;
+                std::map<std::string, int> per;
+                for (const auto& d : lib->defs) {
+                    bool known = false;
+                    for (const auto& [g, t] : m::box_groups()) known |= g == d.group;
+                    grouped &= known;
+                    if (!d.raw) ++per[d.group];
+                }
+                check("flow (s022): every box is in a known group, every group has boxes",
+                      grouped && per.size() == m::box_groups().size() && lib->find("resize-image")->group == "images" &&
+                          lib->find("keep-lines")->group == "text" && lib->find("for-each-file")->group == "files");
+                check("flow (s022): find a box by words in its title, program or group",
+                      m::find_boxes(*lib, "").size() == lib->defs.size() - 2 && !m::find_boxes(*lib, "pdf").empty() &&
+                          m::find_boxes(*lib, "zip pack").size() >= 1 && m::find_boxes(*lib, "nothing-like-this").empty() &&
+                          m::find_boxes(*lib, "PICTURES").size() >= 10);
+                std::string ue;
+                const auto mine = m::parse_node_library(R"({"version":1,"nodes":[
+                    {"id":"shout","title":"Shout it","tool":"tr","kind":"filter","in":"text","out":"text","template":"tr a-z A-Z"},
+                    {"id":"keep-lines","title":"Mine too","tool":"grep","kind":"filter","in":"text","out":"text","template":"grep x"}]})", &*cat, ue);
+                m::NodeLibrary merged = *lib;
+                std::vector<std::string> skipped_ids;
+                if (mine) m::merge_node_library(merged, *mine, skipped_ids);
+                check("flow (s022): your own boxes join the library; one that is already a box is skipped",
+                      mine && merged.defs.size() == lib->defs.size() + 1 && merged.find("shout") && merged.find("shout")->group == "text" &&
+                          skipped_ids == std::vector<std::string>{"keep-lines"}, ue);
+                std::string ge;
+                check("flow (s022): an unknown group is refused",
+                      !m::parse_node_library(R"({"version":1,"nodes":[{"id":"a","title":"A","tool":"tr","kind":"filter","in":"text","out":"text","group":"nope","template":"tr a b"}]})", &*cat, ge) &&
+                          ge.find("unknown group") != std::string::npos, ge);
+            }
 
             // The bash a chain writes, and the recipe under it.
             const auto warn = m::make_chain(*lib, "Warnings, counted",
@@ -1929,8 +2103,21 @@ int main() {
                 }
                 check("canvas: open / closed is saved with the flow", back && back->find(b)->open && *back == opened, pe);
                 check("canvas: fits -- sources for nothing, filters and sinks for text",
-                      m::fits_after(*lib, std::nullopt).size() == 3 && m::fits_after(*lib, m::WireKind::Text).size() == 14 &&
-                      m::fits_after(*lib, m::WireKind::Files).size() == 1 && m::fits_after(*lib, m::WireKind::File).size() == 19);
+                      [&] {
+                          // s022: as many as the library has of each, whatever its size
+                          std::size_t src = 0, text = 0, files = 0, file = 0;
+                          for (const auto& d : lib->defs) {
+                              if (d.raw) continue;
+                              if (!d.in) ++src;
+                              else if (d.in == m::WireKind::Text) ++text;
+                              else if (d.in == m::WireKind::Files) ++files;
+                              else ++file;
+                          }
+                          return src >= 3 && m::fits_after(*lib, std::nullopt).size() == src &&
+                                 m::fits_after(*lib, m::WireKind::Text).size() == text &&
+                                 m::fits_after(*lib, m::WireKind::Files).size() == files &&
+                                 m::fits_after(*lib, m::WireKind::File).size() == file;
+                      }());
                 const auto stack = m::make_chain(*lib, "x", {{"read-file", {}}, {"count-lines", {}}});
                 const auto laid = m::auto_layout(stack);
                 check("canvas: a stack (F2 file) is laid out left to right",

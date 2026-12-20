@@ -59,7 +59,14 @@ struct NodeDef {
     std::vector<Param>      params;
     std::string             tmpl;
     bool                    raw = false;   // F6: a command as written ({{command|raw}}); not offered in the palette
+    std::string             group;     // s022: the palette group (box_groups() id), from "group" or the tool's category
+    bool                    yours = false;   // s022: from ~/.local/share/mage/boxes, not shipped
 };
+
+// s022: the palette's groups, in order: (id, title). A box names one in
+// "group"; without it, its tool's catalog category decides (processes and
+// build -> system), and a box with no tool goes by what it works on.
+const std::vector<std::pair<std::string, std::string>>& box_groups();
 
 struct NodeLibrary {
     int                  version = 0;
@@ -73,6 +80,14 @@ struct NodeLibrary {
 // also checked as a one-step recipe through parse_grimoire.
 std::optional<NodeLibrary> parse_node_library(const std::string& json, const Catalog* cat,
                                               std::string& error);
+
+// s022: add `more` (a person's own box file, parsed the same way) to `lib`.
+// A box whose id is already there is skipped and named in `skipped`.
+void merge_node_library(NodeLibrary& lib, const NodeLibrary& more, std::vector<std::string>& skipped);
+
+// s022: the boxes whose title, what, tool, group title or template hold every
+// word of `query` (case-folded); raw boxes never. "" -> every offered box.
+std::vector<const NodeDef*> find_boxes(const NodeLibrary& lib, const std::string& query);
 
 struct Node {
     std::string id;        // "n3", unique in its flow

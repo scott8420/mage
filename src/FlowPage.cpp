@@ -102,11 +102,22 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
                             "a box's right-hand dot and let go on empty canvas.</small>", "dim");
     intro->set_max_width_chars(30);
     left->append(*intro);
+    // s022 (Scott: "hundreds of apps could be added as verbs"): find a box by
+    // what it does, its program, or its group.
+    m_palette_search = Gtk::make_managed<Gtk::SearchEntry>();
+    m_palette_search->set_placeholder_text("Find a box (pdf, zip, resize\u2026)");
+    m_palette_search->signal_search_changed().connect([this] { rebuild_palette(); });
+    left->append(*m_palette_search);
     auto pal_scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
     pal_scroll->set_child(m_palette);
     pal_scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
     pal_scroll->set_vexpand(true);
     left->append(*pal_scroll);
+    m_box_problems = text_label("", "dim");
+    m_box_problems->set_max_width_chars(30);
+    m_box_problems->set_selectable(true);
+    m_box_problems->set_visible(false);
+    left->append(*m_box_problems);
     append(*left);
     append(*Gtk::make_managed<Gtk::Separator>(Gtk::Orientation::VERTICAL));
 
@@ -583,6 +594,12 @@ void FlowPage::offer_boxes(const std::string& from, const std::string& port, dou
     close->signal_clicked().connect([this] { hide_offer(); });
     head->append(*close);
     m_offer.append(*head);
+    // s022: with a hundred boxes that fit, type to narrow them down.
+    auto find = Gtk::make_managed<Gtk::SearchEntry>();
+    find->set_placeholder_text("Find a box\u2026");
+    find->set_margin_start(6);
+    find->set_margin_end(6);
+    m_offer.append(*find);
     auto list = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::VERTICAL, 0);
     auto scroll = Gtk::make_managed<Gtk::ScrolledWindow>();
     scroll->set_policy(Gtk::PolicyType::NEVER, Gtk::PolicyType::AUTOMATIC);
@@ -605,8 +622,16 @@ void FlowPage::offer_boxes(const std::string& from, const std::string& port, dou
             const auto next = model::add_branch(m_store.flow, *m_lib, from, def, x, std::max(0.0, y - 22), &id, port);
             edit("Add " + quoted(title), next, {}, true, id);
         });
+        b->set_name(fit->id);   // for the search below
         list->append(*b);
     }
+    find->signal_search_changed().connect([this, find, list] {
+        std::set<std::string> keep;
+        for (const auto* f : model::find_boxes(*m_lib, find->get_text())) keep.insert(f->id);
+        for (auto* c = list->get_first_child(); c; c = c->get_next_sibling()) c->set_visible(keep.contains(c->get_name()));
+    });
+    find->signal_stop_search().connect([this] { hide_offer(); });
+    Glib::signal_idle().connect_once([find] { find->grab_focus(); });
     // Inside what the canvas shows, so the list is not cut off at its bottom edge.
     const auto va = m_canvas_scroll.get_vadjustment();
     const double bottom = va->get_value() + va->get_page_size();
@@ -640,27 +665,65 @@ void FlowPage::repaint(bool rebuild) {
     sync_teaching();
 }
 
+void FlowPage::set_box_problems(const std::string& text) {
+    if (!m_box_problems) return;
+    m_box_problems->set_markup(text.empty() ? std::string()
+                                            : "<small><span foreground=\"" + std::string(kRed) + "\">Some of your boxes did not load:</span>\n" +
+                                                  esc(text) + "</small>");
+    m_box_problems->set_visible(!text.empty());
+}
+
 void FlowPage::rebuild_palette() {
     while (auto* c = m_palette.get_first_child()) m_palette.remove(*c);
     m_palette_rows.clear();
     if (!m_lib) return;
-    const std::pair<model::NodeKind, const char*> groups[] = {
-        {model::NodeKind::Source, "Start with"}, {model::NodeKind::Filter, "Then"}, {model::NodeKind::Sink, "End with"},
-        {model::NodeKind::Each, "Loop"}, {model::NodeKind::Step, "Do to each file"}, {model::NodeKind::Test, "Decide"}};
-    for (const auto& [kind, heading] : groups) {
-        // s018b (Scott): each kind is a disclosure, so the list stays short
-        // and more boxes can come; which ones are open is kept.
+    // s022: a disclosure per group (what the box works on), a search over
+    // all of them; where a box may sit is a small tag on its row.
+    const std::string query = m_palette_search ? std::string(m_palette_search->get_text()) : std::string();
+    const auto found = model::find_boxes(*m_lib, query);
+    if (found.empty()) {
+        m_palette.append(*text_label("<small>No box does that yet. Your own command boxes come from a script "
+                                     "(Open as flow), or add a box file to ~/.local/share/mage/boxes.</small>", "dim"));
+        return;
+    }
+    const auto tag_of = [](const model::NodeDef& d) -> std::string {
+        switch (d.kind) {
+            case model::NodeKind::Source: return d.out == model::WireKind::Files ? "starts: files" : "starts";
+            case model::NodeKind::Filter: return "";
+            case model::NodeKind::Sink:   return "ends";
+            case model::NodeKind::Each:   return "loop";
+            case model::NodeKind::Step:   return "each file";
+            case model::NodeKind::Test:   return "if";
+        }
+        return "";
+    };
+    for (const auto& [group, heading] : model::box_groups()) {
+        std::vector<const model::NodeDef*> in;
+        for (const auto* d : found) if (d->group == group) in.push_back(d);
+        if (in.empty()) continue;
+        // Kinds in flow order inside a group: what starts, then filters, loops, steps, ifs, ends.
+        const auto rank = [](model::NodeKind k) {
+            switch (k) {
+                case model::NodeKind::Source: return 0;
+                case model::NodeKind::Filter: return 1;
+                case model::NodeKind::Each:   return 2;
+                case model::NodeKind::Step:   return 3;
+                case model::NodeKind::Test:   return 4;
+                case model::NodeKind::Sink:   return 5;
+            }
+            return 6;
+        };
+        std::stable_sort(in.begin(), in.end(), [&](const auto* x, const auto* y) { return rank(x->kind) < rank(y->kind); });
         auto ex = Gtk::make_managed<Gtk::Expander>();
-        int count = 0;
-        for (const auto& d : m_lib->defs) if (d.kind == kind && !d.raw) ++count;
         ex->set_use_markup(true);
-        ex->set_label(std::string("<b>") + heading + "</b> <span alpha=\"55%\">" + std::to_string(count) + "</span>");
+        ex->set_label("<b>" + esc(heading) + "</b> <span alpha=\"55%\">" + std::to_string(in.size()) + "</span>");
         ex->set_margin_top(4);
-        ex->set_expanded(m_palette_open.count(heading) > 0);
-        ex->property_expanded().signal_changed().connect([this, ex, h = std::string(heading)] {
-            if (ex->get_expanded()) m_palette_open.insert(h);
-            else m_palette_open.erase(h);
-        });
+        ex->set_expanded(!query.empty() || m_palette_open.count(group) > 0);
+        if (query.empty())
+            ex->property_expanded().signal_changed().connect([this, ex, g = group] {
+                if (ex->get_expanded()) m_palette_open.insert(g);
+                else m_palette_open.erase(g);
+            });
         auto list = Gtk::make_managed<Gtk::ListBox>();
         list->set_selection_mode(Gtk::SelectionMode::NONE);
         list->add_css_class("navigation-sidebar");
@@ -668,8 +731,8 @@ void FlowPage::rebuild_palette() {
             for (const auto& r : m_palette_rows)
                 if (r.row == row && !r.def.empty()) { add_box(r.def); return; }
         });
-        for (const auto& d : m_lib->defs) {
-            if (d.kind != kind || d.raw) continue;   // Your own command comes only from a script
+        for (const auto* dp : in) {
+            const auto& d = *dp;
             const model::Entry* e = (m_inv && !d.tool.empty()) ? m_inv->find(d.tool) : nullptr;
             const bool missing = e && e->state != model::State::Ready;
             auto row = Gtk::make_managed<Gtk::ListBoxRow>();
@@ -679,12 +742,14 @@ void FlowPage::rebuild_palette() {
             auto title = text_label(esc(d.title));
             title->set_max_width_chars(24);
             words->append(*title);
-            const std::string shows = d.kind == model::NodeKind::Test   ? "if"
+            const std::string shows = !d.tool.empty()                  ? d.tool
+                                      : d.kind == model::NodeKind::Test ? "[[ ]]"
                                       : d.kind == model::NodeKind::Each ? "while read"
-                                      : d.tool.empty()                  ? d.tmpl.substr(0, d.tmpl.find(' '))
-                                                                        : d.tool;
-            words->append(*text_label("<small><tt>" + esc(shows) +
-                                      "</tt></small>", "dim"));
+                                                                        : d.tmpl.substr(0, d.tmpl.find(' '));
+            const std::string tag = tag_of(d);
+            words->append(*text_label("<small><tt>" + esc(shows) + "</tt>" +
+                                      (tag.empty() ? std::string() : "  \u00b7 " + esc(tag)) +
+                                      (d.yours ? "  \u00b7 yours" : "") + "</small>", "dim"));
             box->append(*words);
             if (missing) {
                 words->set_opacity(0.55);

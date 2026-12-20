@@ -4,6 +4,9 @@
 #include "core/Look.hpp"
 #include <ctime>
 #include <filesystem>
+#include <algorithm>
+#include <sstream>
+#include <fstream>
 #include <cstdlib>
 #include <glibmm/miscutils.h>
 #include <gtkmm/image.h>
@@ -713,6 +716,35 @@ void Shell::build_flow_page() {  // zone: the Flow page (s013, F2)
         if (error.empty()) lg->info("flow boxes: {}", m_nodes.defs.size());
         else lg->error("flow boxes: {}", error);
     }
+    // s022: a person's own boxes, same format, in ~/.local/share/mage/boxes/*.json.
+    std::string box_problems;
+    {
+        namespace fs = std::filesystem;
+        const fs::path dir = fs::path(Glib::get_user_data_dir()) / "mage" / "boxes";
+        std::error_code ec;
+        std::vector<fs::path> files;
+        for (const auto& f : fs::directory_iterator(dir, ec))
+            if (f.path().extension() == ".json") files.push_back(f.path());
+        std::sort(files.begin(), files.end());
+        for (const auto& f : files) {
+            std::ifstream in(f);
+            std::stringstream ss;
+            ss << in.rdbuf();
+            std::string e;
+            auto more = model::parse_node_library(ss.str(), &m_catalog, e);
+            if (!more && e.find("is not in the catalog") != std::string::npos)
+                more = model::parse_node_library(ss.str(), nullptr, e);   // a program Mage does not know: no Install for it
+            if (!more) { box_problems += f.filename().string() + ": " + e + "\n"; continue; }
+            for (auto& d : more->defs) d.yours = true;
+            std::vector<std::string> skipped;
+            model::merge_node_library(m_nodes, *more, skipped);
+            for (const auto& id : skipped)
+                box_problems += f.filename().string() + ": \"" + id + "\" is already a box; skipped\n";
+            if (auto lg = log::get(log::Area::Inventory)) lg->info("your boxes: {} from {}", more->defs.size(), f.string());
+        }
+        if (!box_problems.empty())
+            if (auto lg = log::get(log::Area::Inventory)) lg->warn("your boxes: {}", box_problems);
+    }
     m_flow_page = std::make_unique<FlowPage>("shell.flow.page", &m_inventory, look::enabled());
     m_flow_page->on_install = [this](const std::string& tool, const std::string& pkg) { on_install_tool(tool, pkg); };
     m_flow_page->on_open_script = [this](const std::string& text) { on_open_script(text); };
@@ -726,6 +758,7 @@ void Shell::build_flow_page() {  // zone: the Flow page (s013, F2)
     m_flow_page->set_mastery(&m_mastery);
     m_flow_page->set_sandbox((std::filesystem::path(Glib::get_user_cache_dir()) / "mage" / "sandbox").string());
     m_flow_page->set_library(&m_nodes);
+    m_flow_page->set_box_problems(box_problems);
     try {   // F5: the example flows
         auto bytes = Gio::Resource::lookup_data_global("/io/github/scott8420/Mage/flow-examples.json");
         gsize size = 0;

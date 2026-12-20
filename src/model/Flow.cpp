@@ -12,6 +12,7 @@
 #include <functional>
 #include <cstring>
 #include <map>
+#include <sstream>
 #include <regex>
 #include <set>
 
@@ -96,6 +97,61 @@ std::string value_of(const Node& n, const Param& p) {
 
 // ── The node library ────────────────────────────────────────────────────────
 
+const std::vector<std::pair<std::string, std::string>>& box_groups() {
+    static const std::vector<std::pair<std::string, std::string>> g = {
+        {"text", "Text"},
+        {"files", "Files and folders"},
+        {"media", "Sound and video"},
+        {"images", "Pictures"},
+        {"documents", "Documents"},
+        {"archives", "Archives"},
+        {"data", "Data: JSON and CSV"},
+        {"network", "Network"},
+        {"system", "System"},
+    };
+    return g;
+}
+
+namespace {
+bool known_group(const std::string& id) {
+    for (const auto& [g, t] : box_groups()) if (g == id) return true;
+    return false;
+}
+std::string group_of_category(const std::string& c) {
+    if (c == "processes" || c == "build") return "system";
+    return known_group(c) ? c : std::string();
+}
+}  // namespace
+
+void merge_node_library(NodeLibrary& lib, const NodeLibrary& more, std::vector<std::string>& skipped) {
+    for (const auto& d : more.defs) {
+        if (lib.find(d.id)) { skipped.push_back(d.id); continue; }
+        lib.defs.push_back(d);
+    }
+}
+
+std::vector<const NodeDef*> find_boxes(const NodeLibrary& lib, const std::string& query) {
+    const auto fold = [](std::string s) {
+        for (auto& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    std::vector<std::string> words;
+    {
+        std::istringstream in(fold(query));
+        for (std::string w; in >> w;) words.push_back(w);
+    }
+    std::vector<const NodeDef*> out;
+    for (const auto& d : lib.defs) {
+        if (d.raw) continue;
+        std::string gt;
+        for (const auto& [g, t] : box_groups()) if (g == d.group) gt = t;
+        const std::string hay = fold(d.title + "\n" + d.what + "\n" + d.tool + "\n" + gt + "\n" + d.tmpl);
+        if (std::all_of(words.begin(), words.end(), [&](const std::string& w) { return hay.find(w) != std::string::npos; }))
+            out.push_back(&d);
+    }
+    return out;
+}
+
 std::optional<NodeLibrary> parse_node_library(const std::string& text, const Catalog* cat, std::string& error) {
     error.clear();
     json j;
@@ -170,6 +226,13 @@ std::optional<NodeLibrary> parse_node_library(const std::string& text, const Cat
         const auto g = parse_grimoire(rj.dump(), rerr);
         if (!g) { error = who + ": " + rerr; return std::nullopt; }
         d.params = g->recipes[0].params;
+        // s022: the palette group.
+        d.group = str(nj, "group");
+        if (!d.group.empty() && !known_group(d.group)) { error = who + ": unknown group \"" + d.group + "\""; return std::nullopt; }
+        if (d.group.empty() && cat && !d.tool.empty())
+            if (const auto* t = cat->tool(d.tool)) d.group = group_of_category(t->category);
+        if (d.group.empty())
+            d.group = (d.in == WireKind::File || d.out == WireKind::Files || d.out == WireKind::File) ? "files" : "text";
         for (auto& p : d.params)   // a box shows its check boxes as set or not, never blank
             if (p.kind == ParamKind::Bool && p.def != "true") p.def = "false";
         lib.defs.push_back(std::move(d));

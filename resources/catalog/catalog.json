@@ -1297,6 +1297,483 @@
           "what": "how to build against it"
         }
       ]
+    },
+    {
+      "name": "nl",
+      "category": "text",
+      "summary": "Number the lines.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-ba",
+          "what": "number every line, blank ones too"
+        }
+      ]
+    },
+{
+      "name": "tac",
+      "category": "text",
+      "summary": "Print lines last to first.",
+      "package": "coreutils",
+      "flags": []
+    },
+{
+      "name": "shuf",
+      "category": "text",
+      "summary": "Shuffle lines into a random order.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-n 5",
+          "what": "only 5 of them"
+        }
+      ]
+    },
+{
+      "name": "fold",
+      "category": "text",
+      "summary": "Wrap long lines.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-w 72",
+          "what": "at most 72 characters a line"
+        },
+        {
+          "flag": "-s",
+          "what": "break at spaces"
+        }
+      ]
+    },
+{
+      "name": "paste",
+      "category": "text",
+      "summary": "Join lines side by side, or into one line.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-s",
+          "what": "all the lines into one"
+        },
+        {
+          "flag": "-d ,",
+          "what": "with commas between"
+        }
+      ]
+    },
+{
+      "name": "expand",
+      "category": "text",
+      "summary": "Turn tabs into spaces.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-t 4",
+          "what": "tab stops every 4 columns"
+        }
+      ]
+    },
+{
+      "name": "base64",
+      "category": "text",
+      "summary": "Encode or decode base64.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "-d",
+          "what": "decode"
+        }
+      ]
+    },
+{
+      "name": "numfmt",
+      "category": "text",
+      "summary": "Write numbers in a friendlier way (1.2K, 3.4M).",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "--to=iec",
+          "what": "as K, M, G (powers of 1024)"
+        }
+      ]
+    },
+{
+      "name": "seq",
+      "category": "text",
+      "summary": "Count from one number to another.",
+      "package": "coreutils",
+      "flags": []
+    },
+{
+      "name": "date",
+      "category": "text",
+      "summary": "Print or format the date and time.",
+      "package": "coreutils",
+      "flags": [
+        {
+          "flag": "+%Y-%m-%d",
+          "what": "the date as 2026-12-20"
+        }
+      ]
+    },
+{
+      "name": "printf",
+      "category": "text",
+      "summary": "Print text with a format (also a bash builtin).",
+      "package": "coreutils",
+      "flags": []
+    },
+{
+      "name": "env",
+      "category": "processes",
+      "summary": "Show the environment variables (or run a program with changed ones).",
+      "package": "coreutils",
+      "flags": []
+    },
+{
+      "name": "touch",
+      "category": "files",
+      "summary": "Make a file, or set its time to now.",
+      "package": "coreutils",
+      "flags": []
+    },
+{
+      "name": "column",
+      "category": "text",
+      "summary": "Line text up in columns.",
+      "package": "util-linux",
+      "packages": {
+        "debian": "bsdextrautils"
+      },
+      "flags": [
+        {
+          "flag": "-t",
+          "what": "make a table"
+        },
+        {
+          "flag": "-s ,",
+          "what": "columns split by commas"
+        }
+      ]
+    },
+{
+      "name": "iconv",
+      "category": "text",
+      "summary": "Convert text from one character encoding to another.",
+      "package": "glibc",
+      "packages": {
+        "fedora": "glibc-common",
+        "debian": "libc-bin"
+      },
+      "flags": [
+        {
+          "flag": "-f latin1",
+          "what": "from Latin-1"
+        },
+        {
+          "flag": "-t utf-8",
+          "what": "to UTF-8"
+        }
+      ]
+    },
+{
+      "name": "file",
+      "category": "files",
+      "summary": "Say what kind of file it is, from its contents.",
+      "package": "file",
+      "flags": [
+        {
+          "flag": "--mime-type",
+          "what": "as a media type (image/png)"
+        },
+        {
+          "flag": "-b",
+          "what": "without the file name"
+        }
+      ]
+    },
+{
+      "name": "miller",
+      "category": "text",
+      "summary": "Work on CSV, TSV and JSON by field name (mlr).",
+      "package": "miller",
+      "commands": [
+        "mlr"
+      ],
+      "flags": [
+        {
+          "flag": "--icsv",
+          "what": "the input is CSV"
+        },
+        {
+          "flag": "--ojson",
+          "what": "write JSON"
+        }
+      ]
+    },
+{
+      "name": "xmllint",
+      "category": "text",
+      "summary": "Check, format and query XML.",
+      "package": "libxml2",
+      "packages": {
+        "debian": "libxml2-utils"
+      },
+      "flags": [
+        {
+          "flag": "--format",
+          "what": "indent it"
+        },
+        {
+          "flag": "--xpath",
+          "what": "pull out what matches an XPath"
+        }
+      ]
+    },
+{
+      "name": "free",
+      "category": "processes",
+      "summary": "How much memory is used and free.",
+      "package": "procps-ng",
+      "packages": {
+        "debian": "procps"
+      },
+      "flags": [
+        {
+          "flag": "-h",
+          "what": "in human sizes"
+        }
+      ]
+    },
+{
+      "name": "uptime",
+      "category": "processes",
+      "summary": "How long the computer has been on, and how busy it is.",
+      "package": "procps-ng",
+      "packages": {
+        "debian": "procps"
+      },
+      "flags": []
+    },
+{
+      "name": "journalctl",
+      "category": "processes",
+      "summary": "Read the system's log (the journal).",
+      "package": "systemd",
+      "flags": [
+        {
+          "flag": "--since today",
+          "what": "only today's"
+        },
+        {
+          "flag": "-u NAME",
+          "what": "only one service"
+        }
+      ]
+    },
+{
+      "name": "lsblk",
+      "category": "processes",
+      "summary": "List the disks and their parts.",
+      "package": "util-linux",
+      "flags": [
+        {
+          "flag": "-f",
+          "what": "with file systems and labels"
+        }
+      ]
+    },
+{
+      "name": "gio",
+      "category": "files",
+      "summary": "The desktop's file tool: trash, open, mount.",
+      "package": "glib2",
+      "packages": {
+        "debian": "libglib2.0-bin"
+      },
+      "flags": [
+        {
+          "flag": "trash",
+          "what": "move to the trash (it can come back)"
+        }
+      ]
+    },
+{
+      "name": "pdfinfo",
+      "category": "media",
+      "summary": "Facts about a PDF: pages, title, size.",
+      "package": "poppler-utils",
+      "packages": {
+        "arch": "poppler"
+      },
+      "flags": []
+    },
+{
+      "name": "pdftoppm",
+      "category": "media",
+      "summary": "Turn PDF pages into pictures.",
+      "package": "poppler-utils",
+      "packages": {
+        "arch": "poppler"
+      },
+      "flags": [
+        {
+          "flag": "-png",
+          "what": "as PNG"
+        },
+        {
+          "flag": "-r 150",
+          "what": "at 150 dots per inch"
+        }
+      ]
+    },
+{
+      "name": "pdfunite",
+      "category": "media",
+      "summary": "Join PDFs into one.",
+      "package": "poppler-utils",
+      "packages": {
+        "arch": "poppler"
+      },
+      "flags": []
+    },
+{
+      "name": "qpdf",
+      "category": "media",
+      "summary": "Split, join, rotate and repair PDFs.",
+      "package": "qpdf",
+      "flags": [
+        {
+          "flag": "--split-pages",
+          "what": "one file per page"
+        }
+      ]
+    },
+{
+      "name": "pandoc",
+      "category": "media",
+      "summary": "Convert documents: Markdown, Word, HTML, EPUB, ...",
+      "package": "pandoc",
+      "flags": [
+        {
+          "flag": "-s",
+          "what": "a whole document, not a fragment"
+        },
+        {
+          "flag": "-o FILE",
+          "what": "write here; the ending picks the format"
+        }
+      ]
+    },
+{
+      "name": "libreoffice",
+      "category": "media",
+      "summary": "The office suite; also converts documents without opening a window.",
+      "package": "libreoffice",
+      "packages": {
+        "arch": "libreoffice-fresh"
+      },
+      "commands": [
+        "libreoffice",
+        "soffice"
+      ],
+      "flags": [
+        {
+          "flag": "--headless",
+          "what": "no window"
+        },
+        {
+          "flag": "--convert-to pdf",
+          "what": "save as PDF"
+        }
+      ]
+    },
+{
+      "name": "tesseract",
+      "category": "media",
+      "summary": "Read the text in a picture (OCR).",
+      "package": "tesseract",
+      "packages": {
+        "debian": "tesseract-ocr"
+      },
+      "flags": [
+        {
+          "flag": "-l eng",
+          "what": "the language to read"
+        }
+      ]
+    },
+{
+      "name": "jpegoptim",
+      "category": "media",
+      "summary": "Make JPEGs smaller.",
+      "package": "jpegoptim",
+      "flags": [
+        {
+          "flag": "--max=85",
+          "what": "quality at most 85"
+        }
+      ]
+    },
+{
+      "name": "optipng",
+      "category": "media",
+      "summary": "Make PNGs smaller without losing anything.",
+      "package": "optipng",
+      "flags": [
+        {
+          "flag": "-o2",
+          "what": "try harder (slower)"
+        }
+      ]
+    },
+{
+      "name": "cwebp",
+      "category": "media",
+      "summary": "Turn pictures into WebP.",
+      "package": "libwebp-tools",
+      "packages": {
+        "debian": "webp",
+        "arch": "libwebp"
+      },
+      "flags": [
+        {
+          "flag": "-q 80",
+          "what": "quality 80"
+        }
+      ]
+    },
+{
+      "name": "qrencode",
+      "category": "media",
+      "summary": "Make a QR code.",
+      "package": "qrencode",
+      "flags": [
+        {
+          "flag": "-o FILE",
+          "what": "write a PNG"
+        }
+      ]
+    },
+{
+      "name": "notify-send",
+      "category": "processes",
+      "summary": "Show a desktop notification.",
+      "package": "libnotify",
+      "packages": {
+        "debian": "libnotify-bin"
+      },
+      "flags": []
+    },
+{
+      "name": "shellcheck",
+      "category": "text",
+      "summary": "Find mistakes in bash scripts.",
+      "package": "shellcheck",
+      "packages": {
+        "fedora": "ShellCheck"
+      },
+      "flags": []
     }
   ]
 }
