@@ -15,6 +15,9 @@
 #include "TeachBar.hpp"
 #include "TriggersPage.hpp"   // s008: triggers
 #include "TracksPage.hpp"     // s009: lesson tracks
+#include "JournalPage.hpp"    // s021: history as a journal
+#include "model/Logbook.hpp"
+#include "model/Tutor.hpp"
 #include "FlowPage.hpp"       // s013: the flow editor (F2, a stack)
 #include "model/Flow.hpp"
 #include "GrimoirePage.hpp"  // s004: recipes + wizard
@@ -124,7 +127,7 @@ private:
     void on_close_drawers();                     // category: handler: scrim click / Esc
     // s002 -- milestone 1. Install goes to PackageKit; not a journal verb.
     void on_install_tool(const std::string& tool, const std::string& package);   // category: handler
-    void on_open_script(const std::string& text);   // category: handler: s004 -- a recipe's script -> a new, unsaved Script
+    void on_open_script(const std::string& text, std::function<void()> then = {});   // category: handler: s004 -- a recipe's script -> a new, unsaved Script
     void on_run(const std::string& what);        // category: handler: s005 -- F7 check, F5 sandbox, Shift+F5 stop, menu
     void on_plan(const std::string& ask);        // category: handler: s006 -- Describe it -> Claude's plan -> a recipe
     void on_keep_recipe(const std::string& id);  // category: handler: s006 -- a planned recipe becomes one of mine
@@ -156,6 +159,11 @@ private:
     void on_open_as_flow(const std::string& text, std::size_t at, const std::string& title);   // handler: s017 (F6)
     void on_new_trigger();                        // category: handler: s008 -- a trigger for the open script
     void build_tracks_page();                     // category: zone: s009 -- the Tracks page
+    void build_journal_page();                    // category: zone: s021 -- the Journal page
+    void journal_ran(const std::string& title, const std::string& script, const std::string& flow,
+                     int exit_code, bool signaled, int signal, bool sandbox);   // helper: s021 -- a run lands in the journal
+    void save_logbook();                          // category: helper: s021
+    bool on_ask_tutor(const std::string& script, const std::string& question);   // handler: s021 -- Claude as tutor
     void build_concepts_page();                   // category: zone: s007 -- the Concepts page, mastery
     void show_concept(const std::string& id);     // category: handler: s007 -- a concept link anywhere
     void save_mastery();                          // category: helper: s007 -- mastery to disk, repaint
@@ -265,6 +273,9 @@ private:
     // while it shows.
     model::NodeLibrary            m_nodes;
     std::unique_ptr<FlowPage>     m_flow_page;
+    model::Logbook                m_logbook;        // s021
+    std::string                   m_logbook_file;
+    std::unique_ptr<JournalPage>  m_journal_page;
 };
 
 }  // namespace mage

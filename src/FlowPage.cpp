@@ -148,7 +148,14 @@ FlowPage::FlowPage(std::string_view name, const model::Inventory* inv, bool dark
     m_tidy.add_css_class("flat");
     m_tidy.set_tooltip_text("Line the boxes up left to right; an If's no side goes a row below");
     m_tidy.signal_clicked().connect([this] {
-        edit("Tidy up", model::auto_layout(m_store.flow), {}, true);
+        // Rows as tall as the boxes really are (an open box shows its fields).
+        const auto size = [this](const std::string& id, bool tall) {
+            for (const auto& c : m_cards)
+                if (c.id == id && c.frame) return static_cast<double>(tall ? c.frame->get_height() : c.frame->get_width());
+            return -1.0;
+        };
+        edit("Tidy up", model::auto_layout(m_store.flow, [&](const std::string& id) { return size(id, true); },
+                                           [&](const std::string& id) { return size(id, false); }), {}, true);
     });
     file_row->append(m_tidy);
     m_examples_button.set_label("Examples");
@@ -1355,6 +1362,13 @@ void FlowPage::open_flow(model::Flow flow, const std::string& path) {
     m_pipe->stop();
     m_preview_out.clear();
     m_preview_note.set_visible(false);
+    // s021: what the last run or build printed belongs to the flow that was here.
+    if (!m_runner->busy()) {
+        m_run_out.get_buffer()->set_text("");
+        m_run_scroll.set_visible(false);
+        m_run_status.set_text("");
+        m_run_status.set_visible(false);
+    }
     repaint(true);
     if (auto lg = log::get(log::Area::Io))
         lg->info("flow opened: {} ({} boxes)", path.empty() ? m_store.flow.title : path, m_store.flow.nodes.size());
@@ -1579,6 +1593,14 @@ void FlowPage::run_flow(const std::string& dir, bool sandbox) {
             return;
         }
     }
+    // s021: what the journal keeps of this run -- the readable script and the flow.
+    {
+        std::string e2;
+        const auto readable = model::flow_script(m_store.flow, *m_lib, e2);
+        m_ran_script = readable ? *readable : *script;
+        m_ran_flow = model::encode_flow(m_store.flow);
+        m_ran_sandbox = sandbox;
+    }
     m_each.clear();
     for (const auto& n : m_store.flow.nodes)
         if (const auto* d = m_lib->find(n.def); d && d->kind == model::NodeKind::Each) { m_each = n.id; break; }
@@ -1638,6 +1660,10 @@ void FlowPage::run_end(const RunEnd& end) {
     if (!m_err_buf.empty()) { run_text(m_err_buf + "\n", true); m_err_buf.clear(); }
     m_running_box.clear();
     m_paused = false;
+    if (on_ran && end.failed.empty() && !m_ran_script.empty())
+        on_ran(m_store.flow.title.empty() ? std::string("Untitled flow") : m_store.flow.title, m_ran_script, m_ran_flow,
+               end.exit_code, end.signaled, end.signal, m_ran_sandbox);
+    m_ran_script.clear();
     char secs[32];
     std::snprintf(secs, sizeof secs, "%.1f s", static_cast<double>(end.ms) / 1000.0);
     std::string how;

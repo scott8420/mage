@@ -60,6 +60,8 @@ add_library(mage_core STATIC
     # The RUN PANEL's GTK-free half (milestone 4, s005): guardrails, exit
     # status in words, run history, the sandbox folder. docs/run-panel.md.
     src/model/Run.cpp
+    src/model/Logbook.cpp   # s021: the journal
+    src/model/Tutor.cpp     # s021: Claude as tutor
     src/model/Concept.cpp
     src/model/Trigger.cpp
     src/model/Track.cpp
@@ -174,6 +176,8 @@ add_executable(mage
     src/FlowPage.cpp
     # s009: lesson tracks. docs/lesson-tracks.md.
     src/TracksPage.cpp
+    # s021: history as a journal (renders model::Logbook).
+    src/JournalPage.cpp
 )
 target_include_directories(mage PRIVATE include ${GTKMM_INCLUDE_DIRS} ${SOUP_INCLUDE_DIRS} ${SECRET_INCLUDE_DIRS})
 target_link_libraries(mage     PRIVATE ${GTKMM_LIBRARIES} ${SOUP_LIBRARIES} ${SECRET_LIBRARIES} mage_core spdlog::spdlog)

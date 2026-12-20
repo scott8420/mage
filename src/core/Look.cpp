@@ -65,6 +65,7 @@ std::vector<NavEntry> mage_nav() {
         {true,  "",          "",                       "LEARN",     ""},   // s007
         {false, "tracks",    "view-list-symbolic",     "Tracks",    "rose"},   // s009
         {false, "concepts",  "help-browser-symbolic",  "Concepts",  "green"},
+        {false, "journal",   "document-open-recent-symbolic", "Journal", "indigo"},   // s021
     };
 }
 

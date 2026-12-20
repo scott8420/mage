@@ -318,6 +318,28 @@ PlanResult plan_to_recipe(const std::string& plan_json, const Catalog& cat) {
     return out;
 }
 
+std::string api_error_words(int status, const std::string& body) {
+    json j;
+    try {
+        j = json::parse(body);
+    } catch (const std::exception&) {
+        j = json();
+    }
+    std::string msg = j.is_object() && j.contains("error") && j["error"].is_object()
+                          ? j["error"].value("message", std::string()) : std::string();
+    std::string out;
+    switch (status) {
+        case 0:   out = "Could not reach the Claude API. Check the internet connection."; break;
+        case 401: out = "The API key was not accepted. Check it in Claude API key."; break;
+        case 403: out = "This API key may not use that model (403)."; break;
+        case 429: out = "Too many requests or out of credit for now (429). Try again in a minute."; break;
+        case 529: out = "Claude is overloaded right now (529). Try again in a minute."; break;
+        default:  out = "The Claude API said no (" + std::to_string(status) + ")."; break;
+    }
+    if (!msg.empty() && status != 0) out += " " + msg;
+    return out;
+}
+
 PlanResult read_plan_response(int status, const std::string& body, const Catalog& cat) {
     PlanResult out;
     json j;
@@ -327,17 +349,7 @@ PlanResult read_plan_response(int status, const std::string& body, const Catalog
         j = json();
     }
     if (status != 200) {
-        std::string msg = j.is_object() && j.contains("error") && j["error"].is_object()
-                              ? j["error"].value("message", std::string()) : std::string();
-        switch (status) {
-            case 0:   out.error = "Could not reach the Claude API. Check the internet connection."; break;
-            case 401: out.error = "The API key was not accepted. Check it in Claude API key."; break;
-            case 403: out.error = "This API key may not use that model (403)."; break;
-            case 429: out.error = "Too many requests or out of credit for now (429). Try again in a minute."; break;
-            case 529: out.error = "Claude is overloaded right now (529). Try again in a minute."; break;
-            default:  out.error = "The Claude API said no (" + std::to_string(status) + ")."; break;
-        }
-        if (!msg.empty() && status != 0) out.error += " " + msg;
+        out.error = api_error_words(status, body);
         return out;
     }
     if (!j.is_object()) { out.error = "The answer from the Claude API was not readable."; return out; }

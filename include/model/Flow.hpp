@@ -2,6 +2,7 @@
 #include "model/Recipe.hpp"
 
 #include <optional>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -234,7 +235,11 @@ std::vector<const NodeDef*> fits_after(const NodeLibrary& lib, std::optional<Wir
 // as a stack (F2 files, make_chain) where every box sits at x = 0.
 inline constexpr double kTileStep = 260, kTileRow = 60, kBranchRow = 190, kOpenTall = 330;
 bool needs_layout(const Flow& f);
-Flow auto_layout(const Flow& f);
+// `height` / `width` (optional): a box's size on screen as drawn (<= 0:
+// unknown; then an open box counts as kOpenTall high). Rows grow to fit their
+// tallest box and columns their widest.
+Flow auto_layout(const Flow& f, const std::function<double(const std::string&)>& height = {},
+                 const std::function<double(const std::string&)>& width = {});
 
 // The undo store (core::Journal's contract): one record, "flow", whose value is
 // the whole flow. Every edit is put(new flow) inside Journal::run, so undo puts

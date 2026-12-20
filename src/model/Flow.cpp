@@ -915,38 +915,49 @@ bool needs_layout(const Flow& f) {
     return true;   // every box in one column at x = 0: a stack
 }
 
-Flow auto_layout(const Flow& f) {
+Flow auto_layout(const Flow& f, const std::function<double(const std::string&)>& height,
+                 const std::function<double(const std::string&)>& width) {
     Flow g = f;
-    std::set<std::string> placed;
-    const auto put = [&](const std::string& id, double x, double y) {
-        for (auto& n : g.nodes)
-            if (n.id == id) { n.x = x; n.y = y; }
-        placed.insert(id);
-    };
+    std::map<std::string, std::pair<int, int>> at;   // id -> column, row
     int rows = 0;
     const auto order = walk_order(f);
     if (!order.empty()) {
         // Left to right along each way; an If's no side starts a row below its yes side.
-        std::function<int(const std::string&, double, int)> lay = [&](const std::string& id, double x, int row) {
-            put(id, x, 40 + row * kBranchRow);
+        std::function<int(const std::string&, int, int)> lay = [&](const std::string& id, int col, int row) {
+            at[id] = {col, row};
             int last = row;
             const auto ons = nexts_of(f, id, "");
             for (std::size_t i = 0; i < ons.size(); ++i)   // a branch starts a row below what is there
-                last = std::max(last, lay(ons[i], x + kTileStep, i == 0 ? row : last + 1));
+                last = std::max(last, lay(ons[i], col + 1, i == 0 ? row : last + 1));
             const std::string yes = next_of(f, id, "yes"), no = next_of(f, id, "no");
-            if (!yes.empty()) last = std::max(last, lay(yes, x + kTileStep, row));
-            if (!no.empty()) last = std::max(last, lay(no, x + kTileStep, yes.empty() ? row : last + 1));
+            if (!yes.empty()) last = std::max(last, lay(yes, col + 1, row));
+            if (!no.empty()) last = std::max(last, lay(no, col + 1, yes.empty() ? row : last + 1));
             return last;
         };
-        rows = lay(order.front(), 40, 0) + 1;
+        rows = lay(order.front(), 0, 0) + 1;
     }
-    double lx = 40;
+    int lc = 0;
     for (const auto& n : f.nodes)
-        if (!placed.contains(n.id)) {
-            for (auto& m : g.nodes)
-                if (m.id == n.id) { m.x = lx; m.y = 40 + (rows == 0 ? 0 : rows * kBranchRow); }
-            lx += kTileStep;
-        }
+        if (!at.contains(n.id)) at[n.id] = {lc++, rows};
+    // s021: a row is as tall as its tallest box and a column as wide as its
+    // widest (an open box shows its fields), so an open box covers no other.
+    int cols = 0;
+    for (const auto& [id, cr] : at) cols = std::max(cols, cr.first + 1);
+    std::vector<double> tall(static_cast<std::size_t>(rows) + 1, 0.0), wide(static_cast<std::size_t>(cols), 0.0);
+    for (const auto& n : f.nodes) {
+        const auto [c, r] = at[n.id];
+        const double h = height ? height(n.id) : -1, w = width ? width(n.id) : -1;
+        tall[static_cast<std::size_t>(r)] = std::max(tall[static_cast<std::size_t>(r)], h > 0 ? h : n.open ? kOpenTall : kTileRow);
+        wide[static_cast<std::size_t>(c)] = std::max(wide[static_cast<std::size_t>(c)], w > 0 ? w : 0.0);
+    }
+    std::vector<double> top(tall.size(), 40.0), left(wide.size(), 40.0);
+    for (std::size_t i = 1; i < tall.size(); ++i) top[i] = top[i - 1] + std::max(kBranchRow, tall[i - 1] + 50);
+    for (std::size_t i = 1; i < wide.size(); ++i) left[i] = left[i - 1] + std::max(kTileStep, wide[i - 1] + 40);
+    for (auto& n : g.nodes) {
+        const auto [c, r] = at[n.id];
+        n.x = left[static_cast<std::size_t>(c)];
+        n.y = top[static_cast<std::size_t>(r)];
+    }
     return g;
 }
 

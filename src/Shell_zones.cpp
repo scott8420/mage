@@ -2,6 +2,7 @@
 #include "Log.hpp"
 #include "Look.hpp"
 #include "core/Look.hpp"
+#include <ctime>
 #include <filesystem>
 #include <cstdlib>
 #include <glibmm/miscutils.h>
@@ -284,6 +285,9 @@ void Shell::build_pages() {  // zone: the pattern pages
     // s008 -- milestone 7: scripts that run on their own.
     build_triggers_page();
 
+    // s021 -- history as a journal, and Claude as tutor.
+    build_journal_page();
+
 }
 
 
@@ -555,6 +559,81 @@ void Shell::build_tracks_page() {  // zone: the Tracks page (s009)
         save_mastery();
     };
     m_stack.add(*m_tracks_page, "tracks", "Tracks");
+}
+
+void Shell::build_journal_page() {  // zone: the Journal page (s021)
+    m_logbook_file = (std::filesystem::path(Glib::get_user_data_dir()) / "mage" / "journal.json").string();
+    m_logbook = model::load_logbook(m_logbook_file);
+    m_journal_page = std::make_unique<JournalPage>("shell.journal.page");
+    m_journal_page->set_colour(&m_inventory, look::enabled());
+    m_journal_page->set_logbook(&m_logbook);
+    m_journal_page->on_note = [this](const std::string& id, const std::string& note) {
+        if (model::log_note(m_logbook, id, note)) save_logbook();
+    };
+    m_journal_page->on_open_script = [this](const std::string& id) {
+        if (const auto* e = m_logbook.find(id)) on_open_script(e->script);
+    };
+    m_journal_page->on_open_flow = [this](const std::string& id) {
+        const auto* e = m_logbook.find(id);
+        if (!e || !m_flow_page) return;
+        std::string err;
+        if (auto f = model::parse_flow(e->flow, err)) {
+            m_stack.set_visible_child("flow");
+            m_flow_page->open_from(*f, "From the journal: “" + e->title + "” as it last ran.");
+        } else {
+            show_error("This flow could not be opened", err);
+        }
+    };
+    m_journal_page->on_ask = [this](const std::string& id) {
+        if (const auto* e = m_logbook.find(id))
+            on_open_script(e->script, [this] { if (m_run) m_run->ask_tutor(); });
+    };
+    m_journal_page->on_forget = [this](const std::string& id) {
+        if (model::log_forget(m_logbook, id)) save_logbook();
+    };
+    m_stack.add(*m_journal_page, "journal", "Journal");
+
+    // Every real run lands in the journal.
+    if (m_run) {
+        m_run->on_ran = [this](const model::RunRecord& r, const std::string& script) {
+            journal_ran(r.title, script, "", r.exit_code, r.signaled, r.signal, r.sandbox);
+        };
+        m_run->on_ask = [this](const std::string& script, const std::string& q) { return on_ask_tutor(script, q); };
+        m_run->on_cancel_ask = [this] { if (m_planner) m_planner->cancel(); };
+        m_run->on_keep = [this](const std::string& script, const std::string& text) {
+            const auto now = static_cast<std::int64_t>(std::time(nullptr));
+            const std::string id = model::log_entry(m_logbook, core::doc_display_name(m_doc), script, now);
+            const bool ok = !id.empty() && model::log_append(m_logbook, id, text);
+            if (ok) save_logbook();
+            m_run->tutor_kept(ok);
+        };
+    }
+    if (m_flow_page)
+        m_flow_page->on_ran = [this](const std::string& title, const std::string& script, const std::string& flow,
+                                     int code, bool signaled, int signal, bool sandbox) {
+            journal_ran(title, script, flow, code, signaled, signal, sandbox);
+        };
+}
+
+void Shell::journal_ran(const std::string& title, const std::string& script, const std::string& flow, int exit_code,
+                        bool signaled, int signal, bool sandbox) {  // helper
+    model::LogRun r;
+    r.title = title;
+    r.script = script;
+    r.from = flow.empty() ? "script" : "flow";
+    r.flow = flow;
+    r.when = static_cast<std::int64_t>(std::time(nullptr));
+    r.exit_code = exit_code;
+    r.signaled = signaled;
+    r.signal = signal;
+    r.sandbox = sandbox;
+    if (!model::log_run(m_logbook, r).empty()) save_logbook();
+}
+
+void Shell::save_logbook() {  // helper
+    if (!m_logbook_file.empty() && !model::save_logbook(m_logbook_file, m_logbook))
+        if (auto lg = log::get(log::Area::Io)) lg->warn("journal: could not save '{}'", m_logbook_file);
+    if (m_journal_page) m_journal_page->refresh();
 }
 
 void Shell::show_concept(const std::string& id) {  // handler

@@ -35,6 +35,9 @@
 #include "model/Track.hpp"
 #include "model/Flow.hpp"
 #include "model/FlowCpp.hpp"
+#include "model/Logbook.hpp"
+#include "model/Tutor.hpp"
+#include "../third_party/json.hpp"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -2025,6 +2028,13 @@ int main() {
                 const auto roomy = m::make_room(m::set_open(laid, n4, true), n4, 110);
                 check("loops: opening the yes box moves the no box below it out of the way",
                       roomy.find(n5)->y >= roomy.find(n4)->y + m::kOpenTall && roomy.find(n3)->y == laid.find(n3)->y);
+                const auto tidy = m::auto_layout(m::set_open(laid, n4, true));
+                const auto tidy2 = m::auto_layout(m::set_open(laid, n4, true), [&](const std::string& id) { return id == n4 ? 420.0 : -1.0; });
+                check("loops: Tidy up leaves room under an open box (s021)",
+                      tidy.find(n5)->y >= tidy.find(n4)->y + m::kOpenTall && tidy2.find(n5)->y >= tidy2.find(n4)->y + 420 &&
+                          m::auto_layout(laid).find(n5)->y == laid.find(n5)->y &&
+                          m::auto_layout(laid, {}, [&](const std::string& id) { return id == n3 ? 420.0 : -1.0; }).find(n4)->x >=
+                              laid.find(n3)->x + 460);
 
                 // Taking boxes away: an empty side becomes ":", an empty loop too; both are only notes.
                 const auto no_yes = m::remove_node(f, *lib, n4);
@@ -2572,6 +2582,153 @@ int main() {
         }
     }
 #endif
+
+    // -- s021: the journal (model::Logbook) -------------------------------------
+    {
+        namespace m = mage::model;
+        namespace fs = std::filesystem;
+        m::Logbook b;
+        m::LogRun r;
+        r.title = "Count warnings";
+        r.script = "grep -c warn server.log\n";
+        r.when = 1000;
+        const std::string id1 = m::log_run(b, r);
+        r.when = 2000; r.exit_code = 1;
+        r.script = "grep -c warn server.log\n\n  ";   // trailing blanks: the same script
+        const std::string id1b = m::log_run(b, r);
+        check("journal: the same script twice is one entry with two runs",
+              b.entries.size() == 1 && id1 == id1b && b.entries[0].runs == 2 && b.entries[0].clean == 1 &&
+                  b.entries[0].first == 1000 && b.entries[0].last == 2000 && b.entries[0].last_exit == 1);
+        m::LogRun r2 = r;
+        r2.title = "Count errors"; r2.script = "grep -c error server.log\n"; r2.when = 3000; r2.exit_code = 0;
+        const std::string id2 = m::log_run(b, r2);
+        check("journal: a changed script is a new entry, newest first",
+              b.entries.size() == 2 && b.entries[0].id == id2 && b.entries[1].id == id1);
+        r.title = "Untitled"; r.when = 4000; r.exit_code = 0;
+        m::log_run(b, r);
+        check("journal: an unsaved run keeps the name it had, and moves to the top",
+              b.entries[0].id == id1 && b.entries[0].title == "Count warnings" && b.entries[0].runs == 3);
+        {
+            m::Logbook nb;
+            m::LogRun u; u.title = "Untitled"; u.script = "#!/bin/bash\n\n# Count the words in a folder.\nwc -w *\n"; u.when = 1;
+            m::log_run(nb, u);
+            m::LogRun v = u; v.script = "ls\n";
+            m::log_run(nb, v);
+            check("journal: an unsaved script is named by its first comment, else Untitled",
+                  nb.entries.size() == 2 && nb.entries[1].title == "Count the words in a folder" && nb.entries[0].title == "Untitled",
+                  nb.entries.empty() ? "" : nb.entries[1].title);
+        }
+        check("journal: an empty script is not kept", m::log_run(b, m::LogRun{}).empty() && b.entries.size() == 2);
+        m::log_note(b, id2, "Errors only; warnings are the other one.");
+        m::log_append(b, id2, "Asked Claude: why -c?");
+        check("journal: notes, and a kept answer goes under them",
+              b.find(id2)->note == "Errors only; warnings are the other one.\n\nAsked Claude: why -c?");
+        check("journal: search finds words in titles, notes and scripts (all of them)",
+              m::log_search(b, "").size() == 2 && m::log_search(b, "OTHER one").size() == 1 &&
+                  m::log_search(b, "server.log grep").size() == 2 && m::log_search(b, "errors only").size() == 1 &&
+                  m::log_search(b, "nope").empty());
+        const std::string id3 = m::log_entry(b, "Never ran", "ls -l\n", 5000);
+        check("journal: a tutor answer on a script that never ran makes an entry with no runs",
+              !id3.empty() && b.find(id3) && b.find(id3)->runs == 0 && m::log_entry(b, "x", "ls -l\n", 6000) == id3);
+        m::LogRun fr;
+        fr.title = "Audio"; fr.script = "find . | while read -r f; do :; done\n"; fr.from = "flow"; fr.flow = "{\"nodes\":[]}"; fr.when = 7000;
+        const std::string id4 = m::log_run(b, fr);
+        check("journal: a flow run keeps the flow", b.find(id4) && b.find(id4)->from == "flow" && !b.find(id4)->flow.empty());
+        const fs::path jd = fs::temp_directory_path() / ("mage-selftest-journal-" + std::to_string(::getpid()));
+        fs::remove_all(jd);
+        const std::string jf = (jd / "journal.json").string();
+        check("journal: saves", m::save_logbook(jf, b));
+        const auto back = m::load_logbook(jf);
+        bool same = back.entries.size() == b.entries.size();
+        for (std::size_t i = 0; same && i < b.entries.size(); ++i) {
+            const auto& x = b.entries[i]; const auto& y = back.entries[i];
+            same = x.id == y.id && x.title == y.title && x.script == y.script && x.runs == y.runs && x.clean == y.clean &&
+                   x.note == y.note && x.from == y.from && x.flow == y.flow && x.first == y.first && x.last == y.last;
+        }
+        check("journal: loads back the same, in the same order", same);
+        std::ofstream(jf) << "{broken";
+        check("journal: a broken file loads as empty", m::load_logbook(jf).entries.empty());
+        fs::remove_all(jd);
+        // the cap: entries with notes are never dropped
+        m::Logbook big;
+        for (std::size_t i = 0; i < m::kMaxEntries + 10; ++i) {
+            m::LogRun x; x.script = "echo " + std::to_string(i) + "\n"; x.when = static_cast<std::int64_t>(i);
+            const auto id = m::log_run(big, x);
+            if (i == 0) m::log_note(big, id, "keep me");
+        }
+        check("journal: capped, oldest first, but never one with a note",
+              big.entries.size() == m::kMaxEntries && big.entries.back().note == "keep me" &&
+                  !big.find(m::log_id("echo 1\n")));
+    }
+
+    // -- s021: Claude as tutor (model::Tutor) -------------------------------------
+    {
+        namespace m = mage::model;
+        std::string err;
+        const auto slurp = [](const char* f) { std::ifstream in(f); std::stringstream ss; ss << in.rdbuf(); return ss.str(); };
+        const auto cat = m::parse_catalog(slurp(MAGE_CATALOG_FILE), err);
+        if (cat) {
+            const std::string script = "#!/usr/bin/env bash\ngrep -i warn server.log | sort | uniq -c\n";
+            const std::string body = m::tutor_request_body(script, "Why uniq after sort?", *cat, nullptr, "claude-sonnet-5-5");
+            nlohmann::json j = nlohmann::json::parse(body, nullptr, false);
+            const std::string user = j.is_object() ? j["messages"][0]["content"].get<std::string>() : "";
+            check("tutor: the request carries the script, the question, the lessons, the model and the schema",
+                  j.is_object() && j["model"] == "claude-sonnet-5-5" && j["fallbacks"] == "default" &&
+                      j["output_config"]["format"]["type"] == "json_schema" &&
+                      user.find("grep -i warn server.log | sort | uniq -c") != std::string::npos &&
+                      user.find("Why uniq after sort?") != std::string::npos && user.find("- pipes: ") != std::string::npos,
+                  body.substr(0, 400));
+            const std::string none = m::tutor_request_body(script, "  ", *cat, nullptr, "claude-haiku-5-5");
+            check("tutor: no question -> explain the script; Haiku has no fallback",
+                  none.find("asked no question") != std::string::npos && none.find("fallbacks") == std::string::npos);
+            const std::string huge = m::tutor_request_body(std::string(m::kMaxTutorScript + 500, 'x'), "", *cat, nullptr, "");
+            check("tutor: a long script is cut, and Claude is told", huge.find("only its first part is shown") != std::string::npos &&
+                  huge.find(m::kDefaultPlanModel) != std::string::npos);
+            const nlohmann::json answer = {
+                {"answer", "uniq only merges lines that sit next to each other, so sort puts the same lines together first."},
+                {"summary", "It counts the warning lines in server.log, grouped."},
+                {"pieces", {{{"piece", "grep -i warn"}, {"why", "keeps the lines with warn, any case"},
+                             {"alternatives", {{{"instead", "awk 'tolower($0) ~ /warn/'"}, {"trade", "longer"}}, {{"instead", ""}, {"trade", "dropped"}}}}},
+                            {{"piece", "uniq -c"}, {"why", "counts runs of the same line"}, {"alternatives", nlohmann::json::array()}}}},
+                {"watch_out", {"sort order depends on the locale", ""}},
+                {"concepts", {"pipes", "no-such-lesson", "pipes"}},
+                {"try_next", "Add sort -rn at the end to put the most common first."}};
+            const nlohmann::json resp = {{"model", "claude-sonnet-5-5"}, {"stop_reason", "end_turn"},
+                                         {"content", {{{"type", "text"}, {"text", answer.dump()}}}},
+                                         {"usage", {{"input_tokens", 1800}, {"output_tokens", 420}}}};
+            const auto a = m::read_tutor_response(200, resp.dump());
+            check("tutor: an answer reads into pieces, alternatives, watch-outs and known lessons only",
+                  a.error.empty() && a.pieces.size() == 2 && a.pieces[0].alternatives.size() == 1 &&
+                      a.watch_out.size() == 1 && a.concepts == std::vector<std::string>{"pipes"} &&
+                      a.model == "claude-sonnet-5-5" && a.tokens_in == 1800 && a.tokens_out == 420,
+                  a.error);
+            {
+                const std::string sc = "sort words.txt | uniq -c | sort -rn | head -n 10\n";
+                const auto inv = m::build_inventory(*cat, {{"head", "/usr/bin/head"}}, m::Distro{"ubuntu", {}, ""});
+                const auto runs = m::LexParser().parse(sc);
+                std::string said;
+                for (const auto& r : runs)
+                    if (r.owner == m::Owner::Flag && sc.substr(r.begin, r.end - r.begin) == "-n") said = m::explain(r, sc, &inv);
+                check("script: a flag's hover uses the value the script gives it (head -n 10: the first 10 lines)",
+                      said.find("the first 10 lines") != std::string::npos, said);
+            }
+            const std::string t = m::tutor_text(a, "Why uniq after sort?", "Dec 20, 14:02");
+            check("tutor: the answer as text for the journal",
+                  t.rfind("Asked Claude, Dec 20, 14:02: Why uniq after sort?\nuniq only merges", 0) == 0 &&
+                      t.find("- grep -i warn: keeps the lines") != std::string::npos &&
+                      t.find("    instead: awk 'tolower($0) ~ /warn/' -- longer") != std::string::npos &&
+                      t.find("Watch out:\n- sort order") != std::string::npos && t.find("Try next: Add sort -rn") != std::string::npos,
+                  t);
+            check("tutor: 401, a refusal, a cut-off and garbage each say so",
+                  m::read_tutor_response(401, R"({"error":{"message":"invalid x-api-key"}})").error.find("API key was not accepted") != std::string::npos &&
+                      m::read_tutor_response(200, R"({"stop_reason":"refusal","content":[]})").error.find("declined") != std::string::npos &&
+                      m::read_tutor_response(200, R"({"stop_reason":"max_tokens","content":[]})").error.find("cut off") != std::string::npos &&
+                      !m::read_tutor_response(200, "<html>").error.empty() &&
+                      !m::read_tutor_response(200, R"({"content":[{"type":"text","text":"{}"}]})").error.empty());
+        } else {
+            check("tutor: the catalog loads", false, err);
+        }
+    }
 
     // -- About (s006b): every linked library is credited -------------------------
     {

@@ -697,7 +697,26 @@ std::string explain(const Run& r, const std::string& script, const Inventory* in
                 if (const auto* e = inv->find(r.cmd); e && e->tool)
                     for (const auto& f : e->tool->flags) {
                         const auto sp = f.flag.find(' ');
-                        if (f.flag.substr(0, sp) == text) { what = f.what; break; }
+                        if (f.flag.substr(0, sp) != text) continue;
+                        what = f.what;
+                        // s021: the catalog's example value ("-n 20": "the first 20 lines")
+                        // becomes the value this script gives it ("-n 10": "the first 10 lines").
+                        if (sp != std::string::npos) {
+                            const std::string example = f.flag.substr(sp + 1);
+                            std::size_t b = r.end;
+                            while (b < script.size() && (script[b] == ' ' || script[b] == '\t')) ++b;
+                            std::size_t e2 = b;
+                            while (e2 < script.size() && !std::isspace(static_cast<unsigned char>(script[e2])) &&
+                                   script[e2] != '|' && script[e2] != ';' && script[e2] != '&' && script[e2] != ')')
+                                ++e2;
+                            std::string given = script.substr(b, e2 - b);
+                            std::erase(given, '"');
+                            std::erase(given, '\'');
+                            const auto at = what.find(example);
+                            if (!given.empty() && given != example && given[0] != '-' && at != std::string::npos)
+                                what.replace(at, example.size(), given);
+                        }
+                        break;
                     }
             if (!r.cmd.empty()) add(what.empty() ? "For " + r.cmd + "." : r.cmd + ": " + what);
             break;

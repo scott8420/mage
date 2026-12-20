@@ -17,6 +17,7 @@
 // history and the sandbox are model::Run's. The panel only wires and paints.
 #include "widgets/Widgets.hpp"
 #include "model/Run.hpp"
+#include "model/Tutor.hpp"
 
 #include <gtkmm/textbuffer.h>
 #include <gtkmm/texttag.h>
@@ -60,6 +61,20 @@ public:
     void stop();
     bool busy() const;
 
+    // s021 -- the journal: a real run (not a Check) ended; the Shell keeps it.
+    std::function<void(const model::RunRecord& rec, const std::string& script)> on_ran;
+
+    // s021 -- Claude as tutor. "Ask Claude" opens the tutor view; Ask hands the
+    // script and the question to the Shell (false: not sent, it said why via
+    // tutor_status), which calls tutor_answer() when Claude answers.
+    std::function<bool(const std::string& script, const std::string& question)> on_ask;
+    std::function<void()> on_cancel_ask;
+    std::function<void(const std::string& script, const std::string& text)> on_keep;   // Keep in the journal
+    void ask_tutor(const std::string& question = {});   // show the tutor view (and ask, if a question is given)
+    void tutor_status(const std::string& markup, bool busy);
+    void tutor_answer(const model::TutorAnswer& a);
+    void tutor_kept(bool ok);
+
     // Where the sandbox and the history live (Shell resolves XDG paths).
     void set_paths(std::string sandbox_dir, std::string history_file);
 
@@ -74,7 +89,8 @@ private:
     void sync_warning();
     void rebuild_history();
     void show_record(const model::RunRecord& r);
-    void show_view(const char* which);   // "output", "history", "flow"
+    void show_view(const char* which);   // "output", "history", "flow", "tutor"
+    void send_ask();
     void set_learn(const std::vector<std::string>& ids);
     std::string line_of(std::size_t byte) const;
 
@@ -100,6 +116,16 @@ private:
     std::vector<std::string> m_learn_ids;
     std::string              m_ran_script;      // the text of the run in flight
     bool                     m_view_painting = false;
+    // s021: the tutor view
+    widgets::ToggleButton    m_tutor_toggle;
+    widgets::Box             m_tutor;
+    widgets::Entry           m_question;
+    widgets::Button          m_ask, m_ask_cancel, m_keep;
+    widgets::ScrolledWindow  m_tutor_scroll;
+    widgets::Label           m_tutor_text, m_tutor_state;
+    model::TutorAnswer       m_answer;
+    std::string              m_asked_script, m_asked_question;
+    bool                     m_asking = false;
     widgets::Label           m_warning;
     widgets::Stack           m_stack;
     widgets::ScrolledWindow  m_out_scroll;

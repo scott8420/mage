@@ -65,6 +65,15 @@ RunPanel::RunPanel(std::string_view name, Gtk::TextView& editor, ScriptView& col
       m_history_toggle("shell.run.history_toggle", "History"),
       m_flow_toggle("shell.run.flow_toggle", "Data flow"),
       m_learn("shell.run.learn"),
+      m_tutor_toggle("shell.run.tutor_toggle", "Ask Claude"),
+      m_tutor("shell.run.tutor", Gtk::Orientation::VERTICAL, 6),
+      m_question("shell.run.tutor.question"),
+      m_ask("shell.run.tutor.ask", "Ask"),
+      m_ask_cancel("shell.run.tutor.cancel", "Cancel"),
+      m_keep("shell.run.tutor.keep", "Keep in the journal"),
+      m_tutor_scroll("shell.run.tutor.scroll"),
+      m_tutor_text("shell.run.tutor.text"),
+      m_tutor_state("shell.run.tutor.state"),
       m_warning("shell.run.warning"),
       m_stack("shell.run.stack"),
       m_out_scroll("shell.run.out_scroll"),
@@ -115,6 +124,14 @@ RunPanel::RunPanel(std::string_view name, Gtk::TextView& editor, ScriptView& col
     m_bar.append(m_run_folder);
     m_bar.append(m_stop);
     m_bar.append(m_status);
+    m_tutor_toggle.add_css_class("ghost");
+    m_tutor_toggle.set_tooltip_text("Ask Claude about this script: why each tool, and what else would do the job");
+    m_tutor_toggle.signal_toggled().connect([this] {
+        if (m_view_painting) return;
+        if (m_tutor_toggle.get_active()) ask_tutor();
+        else show_view("output");
+    });
+    m_bar.append(m_tutor_toggle);
     m_bar.append(m_flow_toggle);
     m_bar.append(m_history_toggle);
     append(m_bar);
@@ -173,6 +190,63 @@ RunPanel::RunPanel(std::string_view name, Gtk::TextView& editor, ScriptView& col
     m_flow = std::make_unique<PipeView>("shell.run.flow");
     m_flow->on_concept = [this](const std::string& id) { if (on_concept) on_concept(id); };
     m_stack.add(*m_flow, "flow");
+    // s021: the tutor.
+    {
+        auto row = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+        m_question.set_hexpand(true);
+        m_question.set_placeholder_text("Ask something about this script (or leave it empty: Claude explains it)");
+        m_question.signal_activate().connect([this] { send_ask(); });
+        m_ask.add_css_class("suggested-action");
+        m_ask.add_css_class("act");
+        m_ask.set_tooltip_text("Send the script and your question to Claude. It explains; it changes nothing.");
+        m_ask.signal_clicked().connect([this] { send_ask(); });
+        m_ask_cancel.add_css_class("ghost");
+        m_ask_cancel.set_visible(false);
+        m_ask_cancel.signal_clicked().connect([this] {
+            if (on_cancel_ask) on_cancel_ask();
+            tutor_status("Cancelled.", false);
+        });
+        row->append(m_question);
+        row->append(m_ask);
+        row->append(m_ask_cancel);
+        m_tutor.append(*row);
+        m_tutor_text.set_xalign(0.0f);
+        m_tutor_text.set_yalign(0.0f);
+        m_tutor_text.set_wrap(true);
+        m_tutor_text.set_wrap_mode(Pango::WrapMode::WORD_CHAR);
+        m_tutor_text.set_selectable(true);
+        m_tutor_text.set_margin(8);
+        m_tutor_text.set_markup("<span alpha=\"70%\">Claude reads the script above and says why each tool is there, "
+                                "what else could do the job, and what to watch out for. Ask your own question too. "
+                                "It needs your Claude API key (the menu, Claude API key).</span>");
+        m_tutor_text.signal_activate_link().connect([this](const Glib::ustring& uri) {
+            const std::string u = uri;
+            if (u.rfind("concept:", 0) == 0 && on_concept) on_concept(u.substr(8));
+            return true;
+        }, false);
+        m_tutor_scroll.set_child(m_tutor_text);
+        m_tutor_scroll.set_vexpand(true);
+        m_tutor_scroll.add_css_class("detail");
+        m_tutor.append(m_tutor_scroll);
+        auto foot = Gtk::make_managed<Gtk::Box>(Gtk::Orientation::HORIZONTAL, 6);
+        m_tutor_state.set_hexpand(true);
+        m_tutor_state.set_xalign(0.0f);
+        m_tutor_state.set_wrap(true);
+        m_tutor_state.add_css_class("dim");
+        m_keep.add_css_class("ghost");
+        m_keep.set_tooltip_text("Add this answer to the script's notes on the Journal page");
+        m_keep.set_visible(false);
+        m_keep.signal_clicked().connect([this] {
+            if (!on_keep) return;
+            const auto t = static_cast<std::time_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count());
+            on_keep(m_asked_script, model::tutor_text(m_answer, m_asked_question, when_words(t)));
+        });
+        foot->append(m_tutor_state);
+        foot->append(m_keep);
+        m_tutor.append(*foot);
+        m_stack.add(m_tutor, "tutor");
+    }
     m_stack.set_vexpand(true);
     append(m_stack);
 
@@ -441,6 +515,7 @@ void RunPanel::finish(const RunEnd& end) {
         if (ok && m_mode != Mode::Check && on_ran_clean) on_ran_clean(m_ran_script);
     }
 
+    if (m_mode != Mode::Check && end.failed.empty() && on_ran) on_ran(m_rec, m_ran_script);
     m_rec.output += "\n" + words + "\n";
     model::history_add(m_history, std::move(m_rec));
     if (!m_history_file.empty() && !model::save_history(m_history_file, m_history))
@@ -488,6 +563,7 @@ void RunPanel::show_view(const char* which) {
     m_view_painting = true;
     m_history_toggle.set_active(w == "history");
     m_flow_toggle.set_active(w == "flow");
+    m_tutor_toggle.set_active(w == "tutor");
     m_view_painting = false;
     if (w != "flow" && m_flow) m_flow->stop();
     m_stack.set_visible_child(w);
@@ -515,6 +591,91 @@ void RunPanel::sync_teaching() {
                  esc(c->line) + "\">" + esc(c->title) + "</a>";
     m_learn.set_markup(m.empty() ? "" : "<span alpha=\"70%\">What happened here:</span>  " + m);
     m_learn.set_visible(teach && !m.empty() && m_stack.get_visible_child_name() == "output");
+}
+
+// ── s021: Claude as tutor ────────────────────────────────────────────────────
+void RunPanel::ask_tutor(const std::string& question) {
+    show_view("tutor");
+    if (on_wants_room) on_wants_room();
+    if (!question.empty()) {
+        m_question.set_text(question);
+        send_ask();
+    } else {
+        m_question.grab_focus();
+    }
+}
+
+void RunPanel::send_ask() {
+    if (m_asking) return;
+    const std::string text = m_editor.get_buffer()->get_text(true);
+    if (text.find_first_not_of(" \t\r\n") == std::string::npos) {
+        tutor_status("There is no script to ask about yet.", false);
+        return;
+    }
+    m_asked_script = text;
+    m_asked_question = m_question.get_text();
+    if (!on_ask || !on_ask(m_asked_script, m_asked_question)) return;
+    tutor_status("Asking Claude\u2026 (it reads the whole script; this takes a little while)", true);
+}
+
+void RunPanel::tutor_status(const std::string& markup, bool busy) {
+    m_asking = busy;
+    m_tutor_state.set_markup(markup);
+    m_ask.set_sensitive(!busy);
+    m_ask_cancel.set_visible(busy);
+    if (busy) m_keep.set_visible(false);
+}
+
+void RunPanel::tutor_answer(const model::TutorAnswer& a) {
+    const auto E = [](const std::string& t) { return std::string(Glib::Markup::escape_text(t)); };
+    m_asking = false;
+    m_ask.set_sensitive(true);
+    m_ask_cancel.set_visible(false);
+    if (!a.error.empty()) {
+        tutor_status("<span foreground=\"#ff7b72\">" + E(a.error) + "</span>", false);
+        return;
+    }
+    m_answer = a;
+    std::string m;
+    if (!m_asked_question.empty() && !a.answer.empty())
+        m += "<b>" + E(m_asked_question) + "</b>\n" + E(a.answer) + "\n\n";
+    if (!a.summary.empty()) m += E(a.summary) + "\n";
+    if (!a.pieces.empty()) m += "\n<b>Why each piece</b>\n";
+    for (const auto& p : a.pieces) {
+        m += "\n<tt>" + E(p.piece) + "</tt>\n" + E(p.why) + "\n";
+        for (const auto& x : p.alternatives)
+            m += "    <span alpha=\"75%\">instead</span> <tt>" + E(x.instead) + "</tt>" +
+                 (x.trade.empty() ? std::string() : " <span alpha=\"75%\">\u2014 " + E(x.trade) + "</span>") + "\n";
+    }
+    if (!a.watch_out.empty()) {
+        m += "\n<b>Watch out</b>\n";
+        for (const auto& w : a.watch_out) m += "\u2022 " + E(w) + "\n";
+    }
+    if (!a.try_next.empty()) m += "\n<b>Try next</b>\n" + E(a.try_next) + "\n";
+    if (!a.concepts.empty()) {
+        m += "\n<span alpha=\"70%\">Lessons:</span> ";
+        bool first = true;
+        for (const auto& id : a.concepts)
+            if (const auto* c = model::find_concept(id)) {
+                m += std::string(first ? "" : "  \u00b7  ") + "<a href=\"concept:" + id + "\">" + E(c->title) + "</a>";
+                first = false;
+            }
+        m += "\n";
+    }
+    m_tutor_text.set_markup(m);
+    m_tutor_scroll.get_vadjustment()->set_value(0);
+    std::string st = "Answered by " + E(a.model.empty() ? std::string("Claude") : a.model);
+    if (a.tokens_in || a.tokens_out)
+        st += " \u00b7 " + std::to_string(a.tokens_in) + " tokens in, " + std::to_string(a.tokens_out) + " out";
+    m_tutor_state.set_markup(st);
+    m_keep.set_visible(static_cast<bool>(on_keep));
+    m_keep.set_sensitive(true);
+    m_keep.set_label("Keep in the journal");
+}
+
+void RunPanel::tutor_kept(bool ok) {
+    m_keep.set_label(ok ? "Kept in the journal" : "Could not keep it");
+    m_keep.set_sensitive(!ok);
 }
 
 }  // namespace mage

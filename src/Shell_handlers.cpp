@@ -236,8 +236,8 @@ void Shell::on_install_tool(const std::string& tool, const std::string& package)
 // s004 -- "Open as script" on the Recipes page: the script becomes a new,
 // untitled Script document. Unsaved on purpose (it is not on disk yet), so
 // closing it asks "Save changes?". Like New, it is not an undo step.
-void Shell::on_open_script(const std::string& text) {  // handler
-    confirm_discard([this, text] {
+void Shell::on_open_script(const std::string& text, std::function<void()> then) {  // handler
+    confirm_discard([this, text, then] {
         m_doc = core::DocState{true, "", false};
         auto buf = m_doc_view.get_buffer();
         buf->begin_irreversible_action();
@@ -249,6 +249,7 @@ void Shell::on_open_script(const std::string& text) {  // handler
         m_stack.set_visible_child("document");
         m_doc_view.grab_focus();
         if (auto lg = log::get(log::Area::Io)) lg->info("script from a recipe ({} bytes)", text.size());
+        if (then) then();
     });
 }
 
@@ -379,6 +380,29 @@ void Shell::on_forget_recipe(const std::string& id) {  // handler
 
 // The API key and the model, in a small window. The key goes to the keyring
 // (libsecret) and nowhere else; the model to ~/.config/mage/planner.json.
+// s021 -- Claude as tutor: the script at hand (and a question) -> the tutor's
+// answer in the run panel. Shares the planner's HTTP seam, key and model.
+bool Shell::on_ask_tutor(const std::string& script, const std::string& question) {  // handler
+    if (!m_run || !m_planner) return false;
+    if (m_api_key.empty()) {
+        m_run->tutor_status("Asking Claude needs your Anthropic API key: the menu, <b>Claude API key\u2026</b>", false);
+        on_api_key("To explain a script, Mage asks Claude, and that needs your Anthropic API key.");
+        return false;
+    }
+    if (m_planner->busy()) {
+        m_run->tutor_status("Claude is still working on a plan; ask again when it is done.", false);
+        return false;
+    }
+    const std::string body = model::tutor_request_body(script, question, m_catalog, &m_inventory, m_plan_model);
+    if (auto lg = log::get(log::Area::Run)) lg->info("tutor: asking {} ({} chars)", m_plan_model, script.size());
+    const bool sent = m_planner->send(body, m_api_key, model::plan_uses_fallbacks(m_plan_model),
+        [this](int status, const std::string& answer) {
+            if (m_run) m_run->tutor_answer(model::read_tutor_response(status, answer));
+        });
+    if (!sent) m_run->tutor_status("Could not send the question.", false);
+    return sent;
+}
+
 void Shell::on_api_key(const std::string& note) {  // handler
     m_key_window = std::make_unique<Gtk::Window>();
     auto& w = *m_key_window;

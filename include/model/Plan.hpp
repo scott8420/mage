@@ -63,6 +63,10 @@ struct PlanResult {
     long                     tokens_in = 0, tokens_out = 0;
 };
 
+// An HTTP status that is not 200 (0 = no answer) in plain words, with the
+// API's own message after it. Shared with the tutor (s021).
+std::string api_error_words(int http_status, const std::string& body);
+
 // A plan's JSON -> a recipe (id "plan-...", category "planned").
 PlanResult plan_to_recipe(const std::string& plan_json, const Catalog& cat);
 

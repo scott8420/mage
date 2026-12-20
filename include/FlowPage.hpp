@@ -83,6 +83,10 @@ public:
 
     std::function<void(const std::string& tool, const std::string& package)> on_install;
     std::function<void(const std::string& script)> on_open_script;
+    // s021: a run of the whole flow ended (the journal keeps it): its title,
+    // the readable script, the .mageflow JSON, and how it ended.
+    std::function<void(const std::string& title, const std::string& script, const std::string& flow,
+                       int exit_code, bool signaled, int signal, bool sandbox)> on_ran;
     std::function<void(const std::string& id)>     on_concept;
 
     // s007 teaching: Teach / Just do it for the flow page ("flow").
@@ -238,6 +242,8 @@ private:
     widgets::ToggleButton   m_show_bash{"shell.flow.show_bash"}, m_show_cpp{"shell.flow.show_cpp"};
     widgets::TextView       m_cpp{"shell.flow.cpp"};
     widgets::Label          m_cpp_note{"shell.flow.cpp_note"};
+    std::string             m_ran_script, m_ran_flow;   // s021: the run in flight, for the journal
+    bool                    m_ran_sandbox = true;
     bool                    m_building = false;   // the run in flight is a build
     std::string             m_build_dir;          // the tool's folder (while building)
     std::string             m_build_name;
